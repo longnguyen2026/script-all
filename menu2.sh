@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 WORKER_URL="https://menu-pro.cloud07622.workers.dev/script"
-PASSWORD_HINT="@1234567890"
+PASSWORD_HINT="@123456"
 
 NC=$'\033[0m'
 BOLD=$'\033[1m'
