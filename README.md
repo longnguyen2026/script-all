@@ -2,6 +2,11 @@
 ````bash
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu.sh)
 ````
+### Menu 2 dạng
+````bash
+bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu2.sh)
+````
+
 ## Lệnh cài Font-VNI
 ````bash
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/install-vni.sh | sudo bash
