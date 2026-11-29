@@ -3,8 +3,8 @@
 
 set -Eeuo pipefail
 
-WORKER_URL="https://protect-menu.cloud07622.workers.dev/script"
-PASSWORD_HINT="@1234567890"
+WORKER_URL="https://menu-pro.cloud07622.workers.dev/script"
+PASSWORD_HINT="@123456"
 
 NC=$'\033[0m'
 BOLD=$'\033[1m'
@@ -18,7 +18,7 @@ DIM=$'\033[2m'
 
 if [[ ! -t 0 || ! -t 1 ]]; then
     echo "CÔNG CỤ HỖ TRỢ cần được chạy trực tiếp trong Terminal."
-    echo "bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu.sh)"
+    echo "bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu2.sh)"
     exit 1
 fi
 
@@ -58,6 +58,35 @@ BANNER
 }
 
 show_header
+printf '  %s%sCHỌN GIAO DIỆN SỬ DỤNG%s\n\n' "$BOLD" "$WHITE" "$NC"
+printf '  %s1.%s Giao diện cửa sổ lệnh (Terminal)\n' "$CYAN" "$NC"
+printf '  %s2.%s Giao diện cửa sổ Windows (GUI)\n' "$CYAN" "$NC"
+printf '  %s0.%s Thoát\n\n' "$RED" "$NC"
+
+while true; do
+    read -r -p "  ${BLUE}➜ Nhập lựa chọn [0-2]: ${NC}" UI_CHOICE
+    case "$UI_CHOICE" in
+        1)
+            SCRIPT_ID="terminal"
+            SELECTED_SCRIPT="menu.sh"
+            break
+            ;;
+        2)
+            SCRIPT_ID="windows"
+            SELECTED_SCRIPT="menu2d_12lenh.sh"
+            break
+            ;;
+        0)
+            printf '  %sĐã thoát.%s\n' "$YELLOW" "$NC"
+            exit 0
+            ;;
+        *)
+            printf '  %s✖ Lựa chọn không hợp lệ. Vui lòng chọn 0, 1 hoặc 2.%s\n' "$RED" "$NC"
+            ;;
+    esac
+done
+
+printf '\n  %sĐã chọn: %s%s%s\n\n' "$GREEN" "$SELECTED_SCRIPT" "$NC" "$NC"
 printf '  %s%sTRUNG TÂM TRUY CẬP CÔNG CỤ HỖ TRỢ%s\n\n' "$BOLD" "$WHITE" "$NC"
 printf '  %sGợi ý mật khẩu:%s %s%s%s\n' "$DIM" "$NC" "$YELLOW" "$PASSWORD_HINT" "$NC"
 printf '  %sMật khẩu được xác thực Cloud.%s\n\n' "$DIM" "$NC"
@@ -74,7 +103,7 @@ printf '  %s⟳ Đang kết nối Cloud và xác thực...%s\n' "$CYAN" "$NC"
 
 HTTP_CODE="$(
     printf '%s' "$PASSWORD" |
-    python3 -c 'import json,sys; print(json.dumps({"password":sys.stdin.read()}))' |
+    SCRIPT_ID="$SCRIPT_ID" python3 -c 'import json,sys,os; print(json.dumps({"password":sys.stdin.read(),"script":os.environ["SCRIPT_ID"]}))' |
     curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' \
         -X POST -H 'Content-Type: application/json' \
         --data-binary @- "$WORKER_URL"
@@ -110,7 +139,7 @@ case "$HTTP_CODE" in
 esac
 
 printf '  %s✔ Xác thực thành công.%s\n' "$GREEN" "$NC"
-printf '  %s✔ Đã nhận menu từ GitHub Private.%s\n\n' "$GREEN" "$NC"
+printf '  %s✔ Đã nhận %s từ GitHub Private.%s\n\n' "$GREEN" "$SELECTED_SCRIPT" "$NC"
 sleep 1
 
 # Dùng /dev/tty làm stdin để các lệnh read trong menu.sh vẫn tương tác bình thường.
