@@ -86,14 +86,16 @@ fi
 # 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
 # ==========================================
 
-IFS='|' read -r -a FIELDS <<< "$SELECTION"
 
 SELECTED=()
 
-for ((i=0; i<${#FIELDS[@]}; i+=4)); do
-    [[ "${FIELDS[$i]:-}" == "TRUE" ]] || continue
-    SELECTED+=("${FIELDS[$((i+1))]}")
-done
+while IFS='|' read -r CHECKED APP_ID APP_NAME APP_SOURCE; do
+    [[ "$CHECKED" == "TRUE" ]] || continue
+    [[ -n "$APP_ID" ]] || continue
+
+    SELECTED+=("$APP_ID")
+done <<< "$SELECTION"
+
 
 TOTAL=${#SELECTED[@]}
 
