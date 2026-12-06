@@ -18,9 +18,9 @@ COCCOC_URL="https://drive.google.com/file/d/1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf/vi
 EDGE_URL="https://drive.google.com/file/d/1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK/view?usp=drive_link"
 
 # GitHub: dán link RAW của script cài đặt
-VDKEY_URL="bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.sh)"
-FVIEWER_URL="bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh)"
-FZALO_URL="bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh)"
+VDKEY_URL="https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.sh"
+FVIEWER_URL="https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh"
+FZALO_URL="https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh"
 
 # ==========================================
 # 2. KIỂM TRA HỆ THỐNG
