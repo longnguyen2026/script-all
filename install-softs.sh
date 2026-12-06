@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 # KUBUNTU SOFTWARE INSTALLER v1.0
 # Author: longnguyen2026
