@@ -86,16 +86,85 @@ fi
 # 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
 # ==========================================
 
+# ==========================================
+# 3. DANH SÁCH PHẦN MỀM
+# ==========================================
+
+C_CHROME=FALSE
+C_COCCOC=FALSE
+C_EDGE=FALSE
+C_VDKEY=FALSE
+C_FVIEWER=FALSE
+C_FZALO=FALSE
+
+while true; do
+
+    SELECTION=$(yad --list \
+        --title="$APP_NAME" \
+        --width=700 --height=480 \
+        --center \
+        --checklist \
+        --separator="|" \
+        --print-column=2 \
+        --column="Chọn":CHK \
+        --column="ID" \
+        --column="Phần mềm" \
+        --column="Nguồn" \
+        "$C_CHROME" chrome "Google Chrome" "Google Drive - DEB" \
+        "$C_COCCOC" coccoc "Cốc Cốc" "Google Drive - DEB" \
+        "$C_EDGE" edge "Microsoft Edge" "Google Drive - DEB" \
+        "$C_VDKEY" vdkey "VDKey" "GitHub Script" \
+        "$C_FVIEWER" fviewer "Fviewer (UltraViewer)" "GitHub Script" \
+        "$C_FZALO" fzalo "Fzalo" "GitHub Script" \
+        --button="Chọn tất cả:10" \
+        --button="Bỏ chọn tất cả:11" \
+        --button="Cài đặt:0" \
+        --button="Thoát:1")
+
+    RESULT=$?
+
+    case "$RESULT" in
+        10)
+            C_CHROME=TRUE
+            C_COCCOC=TRUE
+            C_EDGE=TRUE
+            C_VDKEY=TRUE
+            C_FVIEWER=TRUE
+            C_FZALO=TRUE
+            continue
+            ;;
+
+        11)
+            C_CHROME=FALSE
+            C_COCCOC=FALSE
+            C_EDGE=FALSE
+            C_VDKEY=FALSE
+            C_FVIEWER=FALSE
+            C_FZALO=FALSE
+            continue
+            ;;
+
+        0)
+            break
+            ;;
+
+        *)
+            rm -rf "$TMP_DIR"
+            exit 0
+            ;;
+    esac
+
+done
+
+# ==========================================
+# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
+# ==========================================
 
 SELECTED=()
 
-while IFS='|' read -r CHECKED APP_ID APP_NAME APP_SOURCE; do
-    [[ "$CHECKED" == "TRUE" ]] || continue
-    [[ -n "$APP_ID" ]] || continue
-
-    SELECTED+=("$APP_ID")
+while IFS= read -r APP_ID; do
+    [[ -n "$APP_ID" ]] && SELECTED+=("$APP_ID")
 done <<< "$SELECTION"
-
 
 TOTAL=${#SELECTED[@]}
 
