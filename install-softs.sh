@@ -61,7 +61,7 @@ SELECTION=$(yad --list \
     --center \
     --checklist \
     --separator="|" \
-    --print-column=ALL \
+    --print-column=1,2,3,4 \
     --column="Chọn":CHK \
     --column="ID" \
     --column="Phần mềm" \
