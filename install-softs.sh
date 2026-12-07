@@ -22,6 +22,8 @@ VDKEY_URL="https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.
 FVIEWER_URL="https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh"
 FZALO_URL="https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh"
 
+ARTCRAFT_URL="https://drive.google.com/uc?export=download&id=1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
+
 # ==========================================
 # 2. KIỂM TRA HỆ THỐNG
 # ==========================================
@@ -72,6 +74,7 @@ SELECTION=$(yad --list \
     TRUE vdkey "VDKey" "GitHub Script" \
     TRUE fviewer "Fviewer (UltraViewer)" "GitHub Script" \
     TRUE fzalo "Fzalo" "GitHub Script" \
+    FALSE artcraft "Artcraft (các loại)" "Google Drive - DEB" \
     --button="Cài đặt:0" \
     --button="Thoát:1")
 
@@ -289,6 +292,12 @@ for ((i=0; i<TOTAL; i++)); do
             URL="$FZALO_URL"
             TYPE="script"
             ;;
+        artcraft)
+            NAME="Artcraft (các loại)"
+            URL="$ARTCRAFT_URL"
+            TYPE="deb"
+            ;;
+            
         *)
             continue
             ;;
