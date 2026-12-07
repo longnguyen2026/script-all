@@ -250,6 +250,58 @@ if [[ $TOTAL -eq 0 ]]; then
 fi
 
 # ==========================================
+# 5. KIỂM TRA PHẦN MỀM ĐÃ CÀI
+# ==========================================
+
+is_package_installed() {
+    local pkg="$1"
+    [[ -n "$pkg" ]] || return 1
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q '^install ok installed$'
+}
+
+is_app_installed() {
+    local app="$1"
+
+    case "$app" in
+        chrome)
+            is_package_installed "google-chrome-stable"
+            ;;
+        coccoc)
+            is_package_installed "coccoc"
+            ;;
+        edge)
+            is_package_installed "microsoft-edge-stable"
+            ;;
+        vdkey)
+            is_package_installed "fcitx5-vdkey" ||
+            is_package_installed "vdkey" ||
+            find "$HOME/.local" /usr/lib /usr/share -iname '*vdkey*' -print -quit 2>/dev/null | grep -q .
+            ;;
+        fviewer)
+            is_package_installed "fviewer" ||
+            is_package_installed "ultraviewer" ||
+            [[ -x /opt/fviewer/fviewer ]] ||
+            [[ -x /usr/bin/fviewer ]] ||
+            compgen -G "/usr/share/applications/*[Ff]viewer*.desktop" >/dev/null ||
+            compgen -G "/usr/share/applications/*[Uu]ltraViewer*.desktop" >/dev/null
+            ;;
+        fzalo)
+            [[ -d /opt/fzalo ]] ||
+            [[ -x /opt/fzalo/fzalo ]] ||
+            is_package_installed "fzalo"
+            ;;
+        artcraft)
+            # Artcraft có thể dùng tên gói khác nhau; kiểm tra các tên thường gặp.
+            is_package_installed "artcraft" ||
+            is_package_installed "artcraft-app"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# ==========================================
 # 5. HÀM CÀI ĐẶT DEB
 # ==========================================
 
@@ -272,6 +324,13 @@ install_deb() {
     if [[ ! -s "$file" ]] || ! dpkg-deb --info "$file" >/dev/null 2>&1; then
         echo "File DEB không hợp lệ hoặc Google Drive trả về trang xác nhận: $name" >> "$LOG_FILE"
         return 1
+    fi
+
+    local pkg
+    pkg="$(dpkg-deb -f "$file" Package 2>/dev/null)"
+    if [[ -n "$pkg" ]] && is_package_installed "$pkg"; then
+        echo "ĐÃ CÓ SẴN: $name (gói $pkg) - bỏ qua cài đặt." >> "$LOG_FILE"
+        return 2
     fi
 
     sudo apt-get install -y "$file" >> "$LOG_FILE" 2>&1
@@ -374,8 +433,16 @@ for ((i=0; i<TOTAL; i++)); do
     esac
 
     echo "$PERCENT" >&3
-    echo "# Đang cài đặt: $NAME" >&3
+    echo "# Kiểm tra: $NAME" >&3
     echo "===== $NAME =====" >> "$LOG_FILE"
+
+    if is_app_installed "$APP"; then
+        echo "ĐÃ CÓ SẴN: $NAME - bỏ qua, không chạy cài đặt." >> "$LOG_FILE"
+        SUCCESS+=("$NAME (đã có sẵn, bỏ qua)")
+        continue
+    fi
+
+    echo "# Đang cài đặt: $NAME" >&3
 
     if [[ "$TYPE" == "deb" ]]; then
         install_deb "$NAME" "$URL"
@@ -388,6 +455,9 @@ for ((i=0; i<TOTAL; i++)); do
     if [[ $STATUS -eq 0 ]]; then
         SUCCESS+=("$NAME")
         echo "THÀNH CÔNG: $NAME" >> "$LOG_FILE"
+    elif [[ $STATUS -eq 2 ]]; then
+        SUCCESS+=("$NAME (đã có sẵn, bỏ qua)")
+        echo "ĐÃ CÓ SẴN: $NAME - bỏ qua." >> "$LOG_FILE"
     else
         FAILED+=("$NAME")
         echo "THẤT BẠI: $NAME" >> "$LOG_FILE"
