@@ -80,29 +80,27 @@ C_ARTCRAFT=FALSE
 while true; do
     SELECTION=$(yad --list \
         --title="Kubuntu Software Center" \
-        --window-icon="system-software-install" \
-        --width=900 --height=620 \
+        --window-icon="applications-system" \
+        --width=860 --height=540 \
         --center \
         --borders=16 \
         --separator="|" \
         --print-column=2 \
         --search-column=3 \
         --column="Chọn":CHK \
-        --column="":IMG \
         --column="ID" \
         --column="Phần mềm" \
         --column="Nguồn cài đặt" \
         --text="<span size='large' weight='bold'>TRUNG TÂM CÀI ĐẶT PHẦN MỀM</span>\n<span foreground='#64748b'>Chọn những ứng dụng bạn muốn cài đặt. Có thể chọn nhiều ứng dụng cùng lúc.</span>" \
-        --list \
-        "$C_CHROME" "web-browser" chrome "<b>Google Chrome</b>" "Google Drive  •  DEB" \
-        "$C_COCCOC" "web-browser" coccoc "<b>Cốc Cốc</b>" "Google Drive  •  DEB" \
-        "$C_EDGE" "web-browser" edge "<b>Microsoft Edge</b>" "Google Drive  •  DEB" \
-        "$C_VDKEY" "input-keyboard" vdkey "<b>VDKey</b>" "GitHub  •  Script" \
-        "$C_FVIEWER" "applications-internet" fviewer "<b>Fviewer (UltraViewer)</b>" "GitHub  •  Script" \
-        "$C_FZALO" "internet-chat" fzalo "<b>Fzalo</b>" "GitHub  •  Script" \
-        "$C_ARTCRAFT" "applications-graphics" artcraft "<b>Artcraft (các loại)</b>" "Google Drive  •  DEB" \
-        --button="󰒲  Chọn tất cả:10" \
-        --button="Bỏ chọn:11" \
+        "$C_CHROME" chrome "<b>Google Chrome</b>" "Google Drive  •  DEB" \
+        "$C_COCCOC" coccoc "<b>Cốc Cốc</b>" "Google Drive  •  DEB" \
+        "$C_EDGE" edge "<b>Microsoft Edge</b>" "Google Drive  •  DEB" \
+        "$C_VDKEY" vdkey "<b>VDKey</b>" "GitHub  •  Script" \
+        "$C_FVIEWER" fviewer "<b>Fviewer (UltraViewer)</b>" "GitHub  •  Script" \
+        "$C_FZALO" fzalo "<b>Fzalo</b>" "GitHub  •  Script" \
+        "$C_ARTCRAFT" artcraft "<b>Artcraft (các loại)</b>" "Google Drive  •  DEB" \
+        --button="Chọn tất cả:10" \
+        --button="Bỏ chọn tất cả:11" \
         --button="Cài đặt đã chọn:0" \
         --button="Thoát:1")
 
