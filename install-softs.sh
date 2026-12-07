@@ -14,6 +14,102 @@ cleanup() {
 trap cleanup EXIT
 
 # ==========================================
+# GIAO DIỆN COSMIC HUB (GTK3 CSS RIÊNG)
+# ==========================================
+GTK_CONFIG_DIR="$TMP_DIR/gtk-config"
+mkdir -p "$GTK_CONFIG_DIR/gtk-3.0"
+
+cat > "$GTK_CONFIG_DIR/gtk-3.0/gtk.css" <<'CSS'
+/* Cosmic Hub palette: deep navy, violet, coral and gold */
+window, dialog {
+    background: linear-gradient(135deg, #17152d 0%, #29234f 55%, #373064 100%);
+    color: #f4efff;
+}
+dialog > box, .dialog-vbox, .dialog-action-area {
+    background-color: transparent;
+    color: #f4efff;
+}
+label {
+    color: #eee9ff;
+}
+entry, spinbutton, combobox {
+    color: #f7f3ff;
+    background: #393451;
+    border: 1px solid #716b91;
+    border-radius: 11px;
+    padding: 9px 12px;
+    caret-color: #ffd36e;
+}
+treeview {
+    color: #f1edff;
+    background-color: #292641;
+    border-color: #514b70;
+}
+treeview.view {
+    background-color: #292641;
+    color: #f1edff;
+}
+treeview.view:selected,
+treeview.view:selected:focus {
+    background: linear-gradient(90deg, #5748d8, #7657ed);
+    color: #ffffff;
+}
+treeview header button,
+header button {
+    color: #ffffff;
+    background: linear-gradient(180deg, #6756e8, #4334ad);
+    border: 1px solid #8174ff;
+    border-radius: 0;
+    padding: 12px 8px;
+    font-weight: bold;
+}
+button {
+    color: #fff9ec;
+    background: linear-gradient(180deg, #49435f, #302b48);
+    border: 1px solid #77708f;
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-weight: 600;
+}
+button:hover {
+    background: linear-gradient(180deg, #6557a2, #493b82);
+    border-color: #b39aff;
+}
+button:active, button:checked {
+    background: linear-gradient(180deg, #f6b94d, #df8e37);
+    color: #251b35;
+    border-color: #ffda79;
+}
+button.suggested-action {
+    color: #ffffff;
+    background: linear-gradient(100deg, #ff795f, #ffb36b);
+    border: 1px solid #ff9b72;
+    border-radius: 12px;
+    font-weight: bold;
+}
+button.destructive-action {
+    color: #ffffff;
+    background: linear-gradient(100deg, #a94462, #7c315c);
+    border: 1px solid #d46b86;
+}
+check, radio {
+    color: #ffd36e;
+    background-color: #393451;
+    border: 1px solid #a69acb;
+    border-radius: 5px;
+}
+scrollbar slider {
+    background-color: #7465d7;
+    border-radius: 8px;
+}
+tooltip {
+    color: #ffffff;
+    background-color: #211d3b;
+    border: 1px solid #8174ff;
+}
+CSS
+
+# ==========================================
 # 1. CẤU HÌNH LINK TẢI PHẦN MỀM
 # ==========================================
 
@@ -78,7 +174,7 @@ C_FZALO=FALSE
 C_ARTCRAFT=FALSE
 
 while true; do
-    SELECTION=$(yad --list \
+    SELECTION=$(XDG_CONFIG_HOME="$GTK_CONFIG_DIR" GTK_THEME="Adwaita:dark" yad --list \
         --title="Kubuntu Software Center" \
         --window-icon="applications-system" \
         --width=860 --height=540 \
