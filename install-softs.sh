@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KUBUNTU SOFTWARE INSTALLER v1.0
+# KUBUNTU SOFTWARE INSTALLER v1.1
 # Author: longnguyen2026
 
 set -u
@@ -8,21 +8,25 @@ APP_NAME="Kubuntu Software Installer"
 TMP_DIR="$(mktemp -d)"
 LOG_FILE="$HOME/kubuntu-installer.log"
 
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
 # ==========================================
 # 1. CẤU HÌNH LINK TẢI PHẦN MỀM
 # ==========================================
 
-# Google Drive: dán link tải trực tiếp file DEB
-CHROME_URL="https://drive.google.com/file/d/1PhTEq1GxcD759s2GE28Py12sfBiJ9EkG/view?usp=drive_link"
-COCCOC_URL="https://drive.google.com/file/d/1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf/view?usp=drive_link"
-EDGE_URL="https://drive.google.com/file/d/1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK/view?usp=drive_link"
+# Google Drive - tải trực tiếp file DEB
+CHROME_URL="https://drive.google.com/uc?export=download&id=1PhTEq1GxcD759s2GE28Py12sfBiJ9EkG"
+COCCOC_URL="https://drive.google.com/uc?export=download&id=1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf"
+EDGE_URL="https://drive.google.com/uc?export=download&id=1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK"
+ARTCRAFT_URL="https://drive.google.com/uc?export=download&id=1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
 
-# GitHub: dán link RAW của script cài đặt
+# GitHub - link RAW của script cài đặt
 VDKEY_URL="https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.sh"
 FVIEWER_URL="https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh"
 FZALO_URL="https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh"
-
-ARTCRAFT_URL="https://drive.google.com/uc?export=download&id=1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
 
 # ==========================================
 # 2. KIỂM TRA HỆ THỐNG
@@ -35,59 +39,31 @@ fi
 
 source /etc/os-release
 
-if [[ "$ID" != "ubuntu" && "$ID_LIKE" != *ubuntu* ]]; then
-    echo "Chương trình chỉ hỗ trợ Ubuntu/Kubuntu."
+if [[ "${ID:-}" != "ubuntu" && "${ID_LIKE:-}" != *ubuntu* ]]; then
+    yad --error --title="$APP_NAME" \
+        --text="Chương trình chỉ hỗ trợ Ubuntu/Kubuntu và các bản phân phối nền Ubuntu."
     exit 1
 fi
 
 # Cài YAD nếu chưa có
 if ! command -v yad >/dev/null 2>&1; then
     echo "Đang cài đặt YAD..."
-    sudo apt-get update
-    sudo apt-get install -y yad
+    sudo apt-get update || exit 1
+    sudo apt-get install -y yad || exit 1
 fi
 
 # Kiểm tra công cụ cần thiết
+for cmd in curl dpkg-deb; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        yad --error --title="$APP_NAME" --text="Thiếu công cụ: $cmd"
+        exit 1
+    fi
+done
+
+# Xác thực sudo trước khi mở giao diện cài đặt
 sudo -v || exit 1
 
-mkdir -p "$TMP_DIR"
 : > "$LOG_FILE"
-
-# ==========================================
-# 3. DANH SÁCH PHẦN MỀM
-# ==========================================
-
-SELECTION=$(yad --list \
-    --title="$APP_NAME" \
-    --width=650 --height=480 \
-    --center \
-    --checklist \
-    --separator="|" \
-    --print-all \
-    --column="Chọn":CHK \
-    --column="ID" \
-    --column="Phần mềm" \
-    --column="Nguồn" \
-    TRUE chrome "Google Chrome" "Google Drive - DEB" \
-    TRUE coccoc "Cốc Cốc" "Google Drive - DEB" \
-    TRUE edge "Microsoft Edge" "Google Drive - DEB" \
-    TRUE vdkey "VDKey" "GitHub Script" \
-    TRUE fviewer "Fviewer (UltraViewer)" "GitHub Script" \
-    TRUE fzalo "Fzalo" "GitHub Script" \
-    FALSE artcraft "Artcraft (các loại)" "Google Drive - DEB" \
-    --button="Cài đặt:0" \
-    --button="Thoát:1")
-
-RESULT=$?
-
-if [[ $RESULT -ne 0 || -z "$SELECTION" ]]; then
-    rm -rf "$TMP_DIR"
-    exit 0
-fi
-
-# ==========================================
-# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
-# ==========================================
 
 # ==========================================
 # 3. DANH SÁCH PHẦN MỀM
@@ -99,29 +75,35 @@ C_EDGE=FALSE
 C_VDKEY=FALSE
 C_FVIEWER=FALSE
 C_FZALO=FALSE
+C_ARTCRAFT=FALSE
 
 while true; do
-
     SELECTION=$(yad --list \
-        --title="$APP_NAME" \
-        --width=700 --height=480 \
+        --title="Kubuntu Software Center" \
+        --window-icon="system-software-install" \
+        --width=900 --height=620 \
         --center \
-        --checklist \
+        --borders=16 \
         --separator="|" \
         --print-column=2 \
+        --search-column=3 \
         --column="Chọn":CHK \
+        --column="":IMG \
         --column="ID" \
         --column="Phần mềm" \
-        --column="Nguồn" \
-        "$C_CHROME" chrome "Google Chrome" "Google Drive - DEB" \
-        "$C_COCCOC" coccoc "Cốc Cốc" "Google Drive - DEB" \
-        "$C_EDGE" edge "Microsoft Edge" "Google Drive - DEB" \
-        "$C_VDKEY" vdkey "VDKey" "GitHub Script" \
-        "$C_FVIEWER" fviewer "Fviewer (UltraViewer)" "GitHub Script" \
-        "$C_FZALO" fzalo "Fzalo" "GitHub Script" \
-        --button="Chọn tất cả:10" \
-        --button="Bỏ chọn tất cả:11" \
-        --button="Cài đặt:0" \
+        --column="Nguồn cài đặt" \
+        --text="<span size='large' weight='bold'>TRUNG TÂM CÀI ĐẶT PHẦN MỀM</span>\n<span foreground='#64748b'>Chọn những ứng dụng bạn muốn cài đặt. Có thể chọn nhiều ứng dụng cùng lúc.</span>" \
+        --list \
+        "$C_CHROME" "web-browser" chrome "<b>Google Chrome</b>" "Google Drive  •  DEB" \
+        "$C_COCCOC" "web-browser" coccoc "<b>Cốc Cốc</b>" "Google Drive  •  DEB" \
+        "$C_EDGE" "web-browser" edge "<b>Microsoft Edge</b>" "Google Drive  •  DEB" \
+        "$C_VDKEY" "input-keyboard" vdkey "<b>VDKey</b>" "GitHub  •  Script" \
+        "$C_FVIEWER" "applications-internet" fviewer "<b>Fviewer (UltraViewer)</b>" "GitHub  •  Script" \
+        "$C_FZALO" "internet-chat" fzalo "<b>Fzalo</b>" "GitHub  •  Script" \
+        "$C_ARTCRAFT" "applications-graphics" artcraft "<b>Artcraft (các loại)</b>" "Google Drive  •  DEB" \
+        --button="󰒲  Chọn tất cả:10" \
+        --button="Bỏ chọn:11" \
+        --button="Cài đặt đã chọn:0" \
         --button="Thoát:1")
 
     RESULT=$?
@@ -134,9 +116,9 @@ while true; do
             C_VDKEY=TRUE
             C_FVIEWER=TRUE
             C_FZALO=TRUE
+            C_ARTCRAFT=TRUE
             continue
             ;;
-
         11)
             C_CHROME=FALSE
             C_COCCOC=FALSE
@@ -144,19 +126,16 @@ while true; do
             C_VDKEY=FALSE
             C_FVIEWER=FALSE
             C_FZALO=FALSE
+            C_ARTCRAFT=FALSE
             continue
             ;;
-
         0)
             break
             ;;
-
         *)
-            rm -rf "$TMP_DIR"
             exit 0
             ;;
     esac
-
 done
 
 # ==========================================
@@ -164,7 +143,6 @@ done
 # ==========================================
 
 SELECTED=()
-
 while IFS= read -r APP_ID; do
     [[ -n "$APP_ID" ]] && SELECTED+=("$APP_ID")
 done <<< "$SELECTION"
@@ -174,7 +152,6 @@ TOTAL=${#SELECTED[@]}
 if [[ $TOTAL -eq 0 ]]; then
     yad --warning --title="$APP_NAME" \
         --text="Bạn chưa chọn phần mềm nào!"
-    rm -rf "$TMP_DIR"
     exit 0
 fi
 
@@ -187,10 +164,10 @@ install_deb() {
     local url="$2"
     local file="$TMP_DIR/package.deb"
 
-    [[ -n "$url" ]] || {
+    if [[ -z "$url" ]]; then
         echo "Chưa cấu hình link tải: $name" >> "$LOG_FILE"
         return 1
-    }
+    fi
 
     if ! curl -fL --retry 2 --connect-timeout 20 \
         "$url" -o "$file" >> "$LOG_FILE" 2>&1; then
@@ -199,7 +176,7 @@ install_deb() {
     fi
 
     if [[ ! -s "$file" ]] || ! dpkg-deb --info "$file" >/dev/null 2>&1; then
-        echo "File DEB không hợp lệ: $name" >> "$LOG_FILE"
+        echo "File DEB không hợp lệ hoặc Google Drive trả về trang xác nhận: $name" >> "$LOG_FILE"
         return 1
     fi
 
@@ -215,10 +192,10 @@ install_script() {
     local url="$2"
     local file="$TMP_DIR/installer.sh"
 
-    [[ -n "$url" ]] || {
+    if [[ -z "$url" ]]; then
         echo "Chưa cấu hình link GitHub: $name" >> "$LOG_FILE"
         return 1
-    }
+    fi
 
     if ! curl -fL --retry 2 --connect-timeout 20 \
         "$url" -o "$file" >> "$LOG_FILE" 2>&1; then
@@ -249,8 +226,8 @@ yad --progress \
     --percentage=0 \
     --auto-close \
     --no-cancel < "$FIFO" &
-
 YAD_PID=$!
+
 exec 3>"$FIFO"
 rm -f "$FIFO"
 
@@ -283,7 +260,7 @@ for ((i=0; i<TOTAL; i++)); do
             TYPE="script"
             ;;
         fviewer)
-            NAME="Fviewer"
+            NAME="Fviewer (UltraViewer)"
             URL="$FVIEWER_URL"
             TYPE="script"
             ;;
@@ -297,7 +274,6 @@ for ((i=0; i<TOTAL; i++)); do
             URL="$ARTCRAFT_URL"
             TYPE="deb"
             ;;
-            
         *)
             continue
             ;;
@@ -367,5 +343,4 @@ if [[ $? -eq 2 ]]; then
         --width=750 --height=500
 fi
 
-rm -rf "$TMP_DIR"
 exit 0
