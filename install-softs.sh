@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KUBUNTU SOFTWARE INSTALLER v1.1
+# KUBUNTU SOFTWARE INSTALLER v1.2
 # Author: longnguyen2026
 
 set -u
@@ -7,8 +7,10 @@ set -u
 APP_NAME="Kubuntu Software Installer"
 TMP_DIR="$(mktemp -d)"
 LOG_FILE="$HOME/kubuntu-installer.log"
+SUDO_KEEPALIVE_PID=""
 
 cleanup() {
+    [[ -n "$SUDO_KEEPALIVE_PID" ]] && kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
     rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
@@ -20,7 +22,6 @@ GTK_CONFIG_DIR="$TMP_DIR/gtk-config"
 mkdir -p "$GTK_CONFIG_DIR/gtk-3.0"
 
 cat > "$GTK_CONFIG_DIR/gtk-3.0/gtk.css" <<'CSS'
-/* Cosmic Hub palette: deep navy, violet, coral and gold */
 window, dialog {
     background: linear-gradient(135deg, #17152d 0%, #29234f 55%, #373064 100%);
     color: #f4efff;
@@ -113,13 +114,11 @@ CSS
 # 1. CẤU HÌNH LINK TẢI PHẦN MỀM
 # ==========================================
 
-# Google Drive - tải trực tiếp file DEB
-CHROME_URL="https://drive.google.com/uc?export=download&id=1PhTEq1GxcD759s2GE28Py12sfBiJ9EkG"
-COCCOC_URL="https://drive.google.com/uc?export=download&id=1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf"
-EDGE_URL="https://drive.google.com/uc?export=download&id=1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK"
-ARTCRAFT_URL="https://drive.google.com/uc?export=download&id=1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
+CHROME_ID="1PhTEq1GxcD759s2GE28Py12sfBiJ9EkG"
+COCCOC_ID="1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf"
+EDGE_ID="1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK"
+ARTCRAFT_ID="1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
 
-# GitHub - link RAW của script cài đặt
 VDKEY_URL="https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.sh"
 FVIEWER_URL="https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh"
 FZALO_URL="https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh"
@@ -141,14 +140,12 @@ if [[ "${ID:-}" != "ubuntu" && "${ID_LIKE:-}" != *ubuntu* ]]; then
     exit 1
 fi
 
-# Cài YAD nếu chưa có
 if ! command -v yad >/dev/null 2>&1; then
     echo "Đang cài đặt YAD..."
     sudo apt-get update || exit 1
     sudo apt-get install -y yad || exit 1
 fi
 
-# Kiểm tra công cụ cần thiết
 for cmd in curl dpkg-deb; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         yad --error --title="$APP_NAME" --text="Thiếu công cụ: $cmd"
@@ -156,8 +153,15 @@ for cmd in curl dpkg-deb; do
     fi
 done
 
-# Xác thực sudo trước khi mở giao diện cài đặt
+# Xác thực sudo và tự động gia hạn phiên trong suốt quá trình cài
 sudo -v || exit 1
+(
+    while true; do
+        sleep 60
+        sudo -n true 2>/dev/null || exit 0
+    done
+) &
+SUDO_KEEPALIVE_PID=$!
 
 : > "$LOG_FILE"
 
@@ -187,7 +191,7 @@ while true; do
         --column="ID" \
         --column="Phần mềm" \
         --column="Nguồn cài đặt" \
-        --text="<span size='large' weight='bold'>TRUNG TÂM CÀI ĐẶT PHẦN MỀM</span>\n<span foreground='#64748b'>Chọn những ứng dụng bạn muốn cài đặt. Có thể chọn nhiều ứng dụng cùng lúc.</span>" \
+        --text="<span size='large' weight='bold'>TRUNG TÂM CÀI ĐẶT PHẦN MỀM</span>\n<span foreground='#94a3b8'>Chọn những ứng dụng bạn muốn cài đặt. Có thể chọn nhiều ứng dụng cùng lúc.</span>" \
         "$C_CHROME" chrome "<b>Google Chrome</b>" "Google Drive  •  DEB" \
         "$C_COCCOC" coccoc "<b>Cốc Cốc</b>" "Google Drive  •  DEB" \
         "$C_EDGE" edge "<b>Microsoft Edge</b>" "Google Drive  •  DEB" \
@@ -204,23 +208,13 @@ while true; do
 
     case "$RESULT" in
         10)
-            C_CHROME=TRUE
-            C_COCCOC=TRUE
-            C_EDGE=TRUE
-            C_VDKEY=TRUE
-            C_FVIEWER=TRUE
-            C_FZALO=TRUE
-            C_ARTCRAFT=TRUE
+            C_CHROME=TRUE; C_COCCOC=TRUE; C_EDGE=TRUE
+            C_VDKEY=TRUE; C_FVIEWER=TRUE; C_FZALO=TRUE; C_ARTCRAFT=TRUE
             continue
             ;;
         11)
-            C_CHROME=FALSE
-            C_COCCOC=FALSE
-            C_EDGE=FALSE
-            C_VDKEY=FALSE
-            C_FVIEWER=FALSE
-            C_FZALO=FALSE
-            C_ARTCRAFT=FALSE
+            C_CHROME=FALSE; C_COCCOC=FALSE; C_EDGE=FALSE
+            C_VDKEY=FALSE; C_FVIEWER=FALSE; C_FZALO=FALSE; C_ARTCRAFT=FALSE
             continue
             ;;
         0)
@@ -233,16 +227,17 @@ while true; do
 done
 
 # ==========================================
-# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
+# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN (ĐỌC TỪNG DÒNG)
 # ==========================================
 
-# YAD dùng separator "|" nên phải tách kết quả theo dấu "|" (không phải theo dòng).
-SELECTED=()
-IFS='|' read -r -a SELECTED <<< "$SELECTION"
+RAW_LINES=()
+mapfile -t RAW_LINES <<< "$SELECTION"
 
-# Loại bỏ phần tử rỗng và chỉ giữ ID hợp lệ.
 VALID_SELECTED=()
-for APP_ID in "${SELECTED[@]}"; do
+for line in "${RAW_LINES[@]}"; do
+    # Xóa dấu "|" dư ở cuối dòng và khoảng trắng
+    APP_ID="${line%%|*}"
+    APP_ID="${APP_ID//[[:space:]]/}"
     case "$APP_ID" in
         chrome|coccoc|edge|vdkey|fviewer|fzalo|artcraft)
             VALID_SELECTED+=("$APP_ID")
@@ -250,7 +245,6 @@ for APP_ID in "${SELECTED[@]}"; do
     esac
 done
 SELECTED=("${VALID_SELECTED[@]}")
-
 TOTAL=${#SELECTED[@]}
 
 if [[ $TOTAL -eq 0 ]]; then
@@ -260,7 +254,7 @@ if [[ $TOTAL -eq 0 ]]; then
 fi
 
 # ==========================================
-# 5. KIỂM TRA PHẦN MỀM ĐÃ CÀI
+# 5. KIỂM TRA PHẦN MỀM ĐÃ CÀI (CHÍNH XÁC)
 # ==========================================
 
 is_package_installed() {
@@ -271,13 +265,12 @@ is_package_installed() {
 
 is_app_installed() {
     local app="$1"
-
     case "$app" in
         chrome)
             is_package_installed "google-chrome-stable"
             ;;
         coccoc)
-            is_package_installed "coccoc"
+            is_package_installed "coccoc-browser-stable" || is_package_installed "coccoc"
             ;;
         edge)
             is_package_installed "microsoft-edge-stable"
@@ -285,23 +278,20 @@ is_app_installed() {
         vdkey)
             is_package_installed "fcitx5-vdkey" ||
             is_package_installed "vdkey" ||
-            find "$HOME/.local" /usr/lib /usr/share -iname '*vdkey*' -print -quit 2>/dev/null | grep -q .
+            [[ -f /usr/lib/fcitx5/fcitx5-vdkey.so ]] ||
+            [[ -f /usr/lib/x86_64-linux-gnu/fcitx5/fcitx5-vdkey.so ]]
             ;;
         fviewer)
             is_package_installed "fviewer" ||
-            is_package_installed "ultraviewer" ||
             [[ -x /opt/fviewer/fviewer ]] ||
-            [[ -x /usr/bin/fviewer ]] ||
-            compgen -G "/usr/share/applications/*[Ff]viewer*.desktop" >/dev/null ||
-            compgen -G "/usr/share/applications/*[Uu]ltraViewer*.desktop" >/dev/null
+            [[ -x /usr/bin/fviewer ]]
             ;;
         fzalo)
-            [[ -d /opt/fzalo ]] ||
+            is_package_installed "fzalo" ||
             [[ -x /opt/fzalo/fzalo ]] ||
-            is_package_installed "fzalo"
+            [[ -x /usr/bin/fzalo ]]
             ;;
         artcraft)
-            # Artcraft có thể dùng tên gói khác nhau; kiểm tra các tên thường gặp.
             is_package_installed "artcraft" ||
             is_package_installed "artcraft-app"
             ;;
@@ -312,27 +302,45 @@ is_app_installed() {
 }
 
 # ==========================================
-# 5. HÀM CÀI ĐẶT DEB
+# 6. HÀM TẢI GOOGLE DRIVE & CÀI ĐẶT DEB
 # ==========================================
+
+download_gdrive() {
+    local file_id="$1"
+    local out_file="$2"
+    local cookie_file="$TMP_DIR/gdrive_cookie.txt"
+
+    rm -f "$out_file" "$cookie_file"
+
+    # Thử tải trực tiếp qua endpoint usercontent (vượt cảnh báo file lớn)
+    curl -fL -c "$cookie_file" --retry 2 --connect-timeout 20 \
+        "https://drive.usercontent.google.com/download?id=${file_id}&export=download&confirm=t" \
+        -o "$out_file" >> "$LOG_FILE" 2>&1
+
+    if [[ -s "$out_file" ]] && dpkg-deb --info "$out_file" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    # Fallback sang drive.google.com
+    curl -fL -b "$cookie_file" --retry 2 --connect-timeout 20 \
+        "https://drive.google.com/uc?export=download&confirm=t&id=${file_id}" \
+        -o "$out_file" >> "$LOG_FILE" 2>&1
+
+    [[ -s "$out_file" ]] && dpkg-deb --info "$out_file" >/dev/null 2>&1
+}
 
 install_deb() {
     local name="$1"
-    local url="$2"
-    local file="$TMP_DIR/package.deb"
+    local file_id="$2"
+    local file="$TMP_DIR/${name// /_}.deb"
 
-    if [[ -z "$url" ]]; then
-        echo "Chưa cấu hình link tải: $name" >> "$LOG_FILE"
+    if [[ -z "$file_id" ]]; then
+        echo "Chưa cấu hình ID Google Drive: $name" >> "$LOG_FILE"
         return 1
     fi
 
-    if ! curl -fL --retry 2 --connect-timeout 20 \
-        "$url" -o "$file" >> "$LOG_FILE" 2>&1; then
-        echo "Lỗi tải $name" >> "$LOG_FILE"
-        return 1
-    fi
-
-    if [[ ! -s "$file" ]] || ! dpkg-deb --info "$file" >/dev/null 2>&1; then
-        echo "File DEB không hợp lệ hoặc Google Drive trả về trang xác nhận: $name" >> "$LOG_FILE"
+    if ! download_gdrive "$file_id" "$file"; then
+        echo "Lỗi tải hoặc file DEB không hợp lệ (kiểm tra quyền chia sẻ công khai trên Drive): $name" >> "$LOG_FILE"
         return 1
     fi
 
@@ -340,14 +348,18 @@ install_deb() {
     pkg="$(dpkg-deb -f "$file" Package 2>/dev/null)"
     if [[ -n "$pkg" ]] && is_package_installed "$pkg"; then
         echo "ĐÃ CÓ SẴN: $name (gói $pkg) - bỏ qua cài đặt." >> "$LOG_FILE"
+        rm -f "$file"
         return 2
     fi
 
-    sudo apt-get install -y "$file" >> "$LOG_FILE" 2>&1
+    DEBIAN_FRONTEND=noninteractive sudo apt-get install -y "$file" >> "$LOG_FILE" 2>&1
+    local rc=$?
+    rm -f "$file"
+    return $rc
 }
 
 # ==========================================
-# 6. HÀM CÀI ĐẶT SCRIPT GITHUB
+# 7. HÀM CÀI ĐẶT SCRIPT GITHUB
 # ==========================================
 
 install_script() {
@@ -355,6 +367,7 @@ install_script() {
     local url="$2"
     local file="$TMP_DIR/installer.sh"
 
+    rm -f "$file"
     if [[ -z "$url" ]]; then
         echo "Chưa cấu hình link GitHub: $name" >> "$LOG_FILE"
         return 1
@@ -371,11 +384,12 @@ install_script() {
         return 1
     fi
 
+    chmod +x "$file"
     bash "$file" >> "$LOG_FILE" 2>&1
 }
 
 # ==========================================
-# 7. BẢNG ĐIỀU KHIỂN CÀI ĐẶT
+# 8. BẢNG ĐIỀU KHIỂN CÀI ĐẶT
 # ==========================================
 
 FIFO="$TMP_DIR/progress"
@@ -402,44 +416,14 @@ for ((i=0; i<TOTAL; i++)); do
     PERCENT=$((i * 100 / TOTAL))
 
     case "$APP" in
-        chrome)
-            NAME="Google Chrome"
-            URL="$CHROME_URL"
-            TYPE="deb"
-            ;;
-        coccoc)
-            NAME="Cốc Cốc"
-            URL="$COCCOC_URL"
-            TYPE="deb"
-            ;;
-        edge)
-            NAME="Microsoft Edge"
-            URL="$EDGE_URL"
-            TYPE="deb"
-            ;;
-        vdkey)
-            NAME="VDKey"
-            URL="$VDKEY_URL"
-            TYPE="script"
-            ;;
-        fviewer)
-            NAME="Fviewer (UltraViewer)"
-            URL="$FVIEWER_URL"
-            TYPE="script"
-            ;;
-        fzalo)
-            NAME="Fzalo"
-            URL="$FZALO_URL"
-            TYPE="script"
-            ;;
-        artcraft)
-            NAME="Artcraft (các loại)"
-            URL="$ARTCRAFT_URL"
-            TYPE="deb"
-            ;;
-        *)
-            continue
-            ;;
+        chrome)   NAME="Google Chrome";          TARGET="$CHROME_ID";   TYPE="deb" ;;
+        coccoc)   NAME="Cốc Cốc";                TARGET="$COCCOC_ID";   TYPE="deb" ;;
+        edge)     NAME="Microsoft Edge";         TARGET="$EDGE_ID";     TYPE="deb" ;;
+        vdkey)    NAME="VDKey";                  TARGET="$VDKEY_URL";   TYPE="script" ;;
+        fviewer)  NAME="Fviewer (UltraViewer)";  TARGET="$FVIEWER_URL"; TYPE="script" ;;
+        fzalo)    NAME="Fzalo";                  TARGET="$FZALO_URL";   TYPE="script" ;;
+        artcraft) NAME="Artcraft (các loại)";    TARGET="$ARTCRAFT_ID"; TYPE="deb" ;;
+        *) continue ;;
     esac
 
     echo "$PERCENT" >&3
@@ -456,10 +440,10 @@ for ((i=0; i<TOTAL; i++)); do
     echo "# Đang cài đặt: $NAME" >&3
 
     if [[ "$TYPE" == "deb" ]]; then
-        install_deb "$NAME" "$URL"
+        install_deb "$NAME" "$TARGET"
         STATUS=$?
     else
-        install_script "$NAME" "$URL"
+        install_script "$NAME" "$TARGET"
         STATUS=$?
     fi
 
@@ -483,7 +467,7 @@ exec 3>&-
 wait "$YAD_PID" 2>/dev/null || true
 
 # ==========================================
-# 8. TỔNG KẾT
+# 9. TỔNG KẾT
 # ==========================================
 
 SUMMARY="ĐÃ HOÀN TẤT CÀI ĐẶT
