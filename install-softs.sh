@@ -236,10 +236,20 @@ done
 # 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
 # ==========================================
 
+# YAD dùng separator "|" nên phải tách kết quả theo dấu "|" (không phải theo dòng).
 SELECTED=()
-while IFS= read -r APP_ID; do
-    [[ -n "$APP_ID" ]] && SELECTED+=("$APP_ID")
-done <<< "$SELECTION"
+IFS='|' read -r -a SELECTED <<< "$SELECTION"
+
+# Loại bỏ phần tử rỗng và chỉ giữ ID hợp lệ.
+VALID_SELECTED=()
+for APP_ID in "${SELECTED[@]}"; do
+    case "$APP_ID" in
+        chrome|coccoc|edge|vdkey|fviewer|fzalo|artcraft)
+            VALID_SELECTED+=("$APP_ID")
+            ;;
+    esac
+done
+SELECTED=("${VALID_SELECTED[@]}")
 
 TOTAL=${#SELECTED[@]}
 
@@ -439,6 +449,7 @@ for ((i=0; i<TOTAL; i++)); do
     if is_app_installed "$APP"; then
         echo "ĐÃ CÓ SẴN: $NAME - bỏ qua, không chạy cài đặt." >> "$LOG_FILE"
         SUCCESS+=("$NAME (đã có sẵn, bỏ qua)")
+        echo "$(( (i+1) * 100 / TOTAL ))" >&3
         continue
     fi
 
