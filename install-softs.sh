@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KUBUNTU SOFTWARE INSTALLER v1.2
+# KUBUNTU SOFTWARE INSTALLER v1.3
 # Author: longnguyen2026
 
 set -u
@@ -22,6 +22,7 @@ GTK_CONFIG_DIR="$TMP_DIR/gtk-config"
 mkdir -p "$GTK_CONFIG_DIR/gtk-3.0"
 
 cat > "$GTK_CONFIG_DIR/gtk-3.0/gtk.css" <<'CSS'
+/* Cosmic Hub palette: deep navy, violet, coral and gold */
 window, dialog {
     background: linear-gradient(135deg, #17152d 0%, #29234f 55%, #373064 100%);
     color: #f4efff;
@@ -114,11 +115,13 @@ CSS
 # 1. CẤU HÌNH LINK TẢI PHẦN MỀM
 # ==========================================
 
+# Google Drive - File ID của các gói DEB
 CHROME_ID="1PhTEq1GxcD759s2GE28Py12sfBiJ9EkG"
 COCCOC_ID="1kKah5IMxD64OWGbhWu5DV9N57Y6lZ8Hf"
 EDGE_ID="1X-nD5GuIYvb1yBsuuDJ_-RqaQNGLgVCK"
 ARTCRAFT_ID="1L2JyuyhiIRXQiJYlLXvwwy38g4is918E"
 
+# GitHub - link RAW của script cài đặt
 VDKEY_URL="https://raw.githubusercontent.com/longnguyen2026/gotiengviet/main/vd.sh"
 FVIEWER_URL="https://raw.githubusercontent.com/longnguyen2026/fviewer/main/fviewer.sh"
 FZALO_URL="https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh"
@@ -140,12 +143,14 @@ if [[ "${ID:-}" != "ubuntu" && "${ID_LIKE:-}" != *ubuntu* ]]; then
     exit 1
 fi
 
+# Cài YAD nếu chưa có
 if ! command -v yad >/dev/null 2>&1; then
     echo "Đang cài đặt YAD..."
     sudo apt-get update || exit 1
     sudo apt-get install -y yad || exit 1
 fi
 
+# Kiểm tra công cụ cần thiết
 for cmd in curl dpkg-deb; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         yad --error --title="$APP_NAME" --text="Thiếu công cụ: $cmd"
@@ -153,7 +158,7 @@ for cmd in curl dpkg-deb; do
     fi
 done
 
-# Xác thực sudo và tự động gia hạn phiên trong suốt quá trình cài
+# Xác thực sudo trước khi mở giao diện và giữ phiên tự động
 sudo -v || exit 1
 (
     while true; do
@@ -185,7 +190,7 @@ while true; do
         --center \
         --borders=16 \
         --separator="|" \
-        --print-column=2 \
+        --print-all \
         --search-column=3 \
         --column="Chọn":CHK \
         --column="ID" \
@@ -208,13 +213,23 @@ while true; do
 
     case "$RESULT" in
         10)
-            C_CHROME=TRUE; C_COCCOC=TRUE; C_EDGE=TRUE
-            C_VDKEY=TRUE; C_FVIEWER=TRUE; C_FZALO=TRUE; C_ARTCRAFT=TRUE
+            C_CHROME=TRUE
+            C_COCCOC=TRUE
+            C_EDGE=TRUE
+            C_VDKEY=TRUE
+            C_FVIEWER=TRUE
+            C_FZALO=TRUE
+            C_ARTCRAFT=TRUE
             continue
             ;;
         11)
-            C_CHROME=FALSE; C_COCCOC=FALSE; C_EDGE=FALSE
-            C_VDKEY=FALSE; C_FVIEWER=FALSE; C_FZALO=FALSE; C_ARTCRAFT=FALSE
+            C_CHROME=FALSE
+            C_COCCOC=FALSE
+            C_EDGE=FALSE
+            C_VDKEY=FALSE
+            C_FVIEWER=FALSE
+            C_FZALO=FALSE
+            C_ARTCRAFT=FALSE
             continue
             ;;
         0)
@@ -227,23 +242,20 @@ while true; do
 done
 
 # ==========================================
-# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN (ĐỌC TỪNG DÒNG)
+# 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
 # ==========================================
 
-RAW_LINES=()
-mapfile -t RAW_LINES <<< "$SELECTION"
-
 VALID_SELECTED=()
-for line in "${RAW_LINES[@]}"; do
-    # Xóa dấu "|" dư ở cuối dòng và khoảng trắng
-    APP_ID="${line%%|*}"
-    APP_ID="${APP_ID//[[:space:]]/}"
-    case "$APP_ID" in
-        chrome|coccoc|edge|vdkey|fviewer|fzalo|artcraft)
-            VALID_SELECTED+=("$APP_ID")
-            ;;
-    esac
-done
+while IFS='|' read -r is_checked app_id _rest; do
+    if [[ "$is_checked" == "TRUE" ]]; then
+        case "$app_id" in
+            chrome|coccoc|edge|vdkey|fviewer|fzalo|artcraft)
+                VALID_SELECTED+=("$app_id")
+                ;;
+        esac
+    fi
+done <<< "$SELECTION"
+
 SELECTED=("${VALID_SELECTED[@]}")
 TOTAL=${#SELECTED[@]}
 
@@ -254,7 +266,7 @@ if [[ $TOTAL -eq 0 ]]; then
 fi
 
 # ==========================================
-# 5. KIỂM TRA PHẦN MỀM ĐÃ CÀI (CHÍNH XÁC)
+# 5. KIỂM TRA PHẦN MỀM ĐÃ CÀI
 # ==========================================
 
 is_package_installed() {
@@ -265,6 +277,7 @@ is_package_installed() {
 
 is_app_installed() {
     local app="$1"
+
     case "$app" in
         chrome)
             is_package_installed "google-chrome-stable"
@@ -312,7 +325,6 @@ download_gdrive() {
 
     rm -f "$out_file" "$cookie_file"
 
-    # Thử tải trực tiếp qua endpoint usercontent (vượt cảnh báo file lớn)
     curl -fL -c "$cookie_file" --retry 2 --connect-timeout 20 \
         "https://drive.usercontent.google.com/download?id=${file_id}&export=download&confirm=t" \
         -o "$out_file" >> "$LOG_FILE" 2>&1
@@ -321,7 +333,6 @@ download_gdrive() {
         return 0
     fi
 
-    # Fallback sang drive.google.com
     curl -fL -b "$cookie_file" --retry 2 --connect-timeout 20 \
         "https://drive.google.com/uc?export=download&confirm=t&id=${file_id}" \
         -o "$out_file" >> "$LOG_FILE" 2>&1
@@ -340,7 +351,7 @@ install_deb() {
     fi
 
     if ! download_gdrive "$file_id" "$file"; then
-        echo "Lỗi tải hoặc file DEB không hợp lệ (kiểm tra quyền chia sẻ công khai trên Drive): $name" >> "$LOG_FILE"
+        echo "Lỗi tải hoặc file DEB không hợp lệ: $name" >> "$LOG_FILE"
         return 1
     fi
 
@@ -368,6 +379,7 @@ install_script() {
     local file="$TMP_DIR/installer.sh"
 
     rm -f "$file"
+
     if [[ -z "$url" ]]; then
         echo "Chưa cấu hình link GitHub: $name" >> "$LOG_FILE"
         return 1
@@ -416,14 +428,44 @@ for ((i=0; i<TOTAL; i++)); do
     PERCENT=$((i * 100 / TOTAL))
 
     case "$APP" in
-        chrome)   NAME="Google Chrome";          TARGET="$CHROME_ID";   TYPE="deb" ;;
-        coccoc)   NAME="Cốc Cốc";                TARGET="$COCCOC_ID";   TYPE="deb" ;;
-        edge)     NAME="Microsoft Edge";         TARGET="$EDGE_ID";     TYPE="deb" ;;
-        vdkey)    NAME="VDKey";                  TARGET="$VDKEY_URL";   TYPE="script" ;;
-        fviewer)  NAME="Fviewer (UltraViewer)";  TARGET="$FVIEWER_URL"; TYPE="script" ;;
-        fzalo)    NAME="Fzalo";                  TARGET="$FZALO_URL";   TYPE="script" ;;
-        artcraft) NAME="Artcraft (các loại)";    TARGET="$ARTCRAFT_ID"; TYPE="deb" ;;
-        *) continue ;;
+        chrome)
+            NAME="Google Chrome"
+            TARGET="$CHROME_ID"
+            TYPE="deb"
+            ;;
+        coccoc)
+            NAME="Cốc Cốc"
+            TARGET="$COCCOC_ID"
+            TYPE="deb"
+            ;;
+        edge)
+            NAME="Microsoft Edge"
+            TARGET="$EDGE_ID"
+            TYPE="deb"
+            ;;
+        vdkey)
+            NAME="VDKey"
+            TARGET="$VDKEY_URL"
+            TYPE="script"
+            ;;
+        fviewer)
+            NAME="Fviewer (UltraViewer)"
+            TARGET="$FVIEWER_URL"
+            TYPE="script"
+            ;;
+        fzalo)
+            NAME="Fzalo"
+            TARGET="$FZALO_URL"
+            TYPE="script"
+            ;;
+        artcraft)
+            NAME="Artcraft (các loại)"
+            TARGET="$ARTCRAFT_ID"
+            TYPE="deb"
+            ;;
+        *)
+            continue
+            ;;
     esac
 
     echo "$PERCENT" >&3
