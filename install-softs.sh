@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KUBUNTU SOFTWARE INSTALLER v1.3
+# KUBUNTU SOFTWARE INSTALLER v1.4
 # Author: longnguyen2026
 
 set -u
@@ -143,14 +143,12 @@ if [[ "${ID:-}" != "ubuntu" && "${ID_LIKE:-}" != *ubuntu* ]]; then
     exit 1
 fi
 
-# Cài YAD nếu chưa có
 if ! command -v yad >/dev/null 2>&1; then
     echo "Đang cài đặt YAD..."
     sudo apt-get update || exit 1
     sudo apt-get install -y yad || exit 1
 fi
 
-# Kiểm tra công cụ cần thiết
 for cmd in curl dpkg-deb; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         yad --error --title="$APP_NAME" --text="Thiếu công cụ: $cmd"
@@ -184,11 +182,12 @@ C_ARTCRAFT=FALSE
 
 while true; do
     SELECTION=$(XDG_CONFIG_HOME="$GTK_CONFIG_DIR" GTK_THEME="Adwaita:dark" yad --list \
-        --title="Kubuntu Software Center" \
+        --title="Kubuntu Software Center (v1.4)" \
         --window-icon="applications-system" \
         --width=860 --height=540 \
         --center \
         --borders=16 \
+        --multiple \
         --separator="|" \
         --print-all \
         --search-column=3 \
@@ -245,8 +244,16 @@ done
 # 4. XỬ LÝ DANH SÁCH ĐƯỢC CHỌN
 # ==========================================
 
+{
+    echo "=== RAW YAD OUTPUT ==="
+    printf '%s\n' "$SELECTION"
+    echo "======================"
+} >> "$LOG_FILE"
+
 VALID_SELECTED=()
 while IFS='|' read -r is_checked app_id _rest; do
+    is_checked="${is_checked^^}"
+    app_id="${app_id//[[:space:]]/}"
     if [[ "$is_checked" == "TRUE" ]]; then
         case "$app_id" in
             chrome|coccoc|edge|vdkey|fviewer|fzalo|artcraft)
