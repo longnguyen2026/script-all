@@ -17,6 +17,11 @@ curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/inst
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/swap-ram.sh | sudo bash
 ````
 
+## Tạo icon desktop như Windows
+````bash
+bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/icon-desktop-kubuntu.sh)
+````
+
 ## Lệnh tăng tốc xoá file trên Kubuntu
 ````bash
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/fix-kubuntu-trash.sh)
