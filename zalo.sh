@@ -161,7 +161,7 @@ unset FIRST_ZALO_PKG
 unset REMOVE_CHOICE
 unset INSTALL_CHOICE
 
-read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt : " PASSWORD
+read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt (version 2.2.6): " PASSWORD
 echo
 echo
 
