@@ -49,7 +49,7 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
     echo
     echo "Nếu muốn gỡ bản cũ, bạn cần chọn Thoát ứng dụng trên khay đồng hồ trước và chọn 1"
     echo
-    echo "  1. Gỡ bản cũ và tiếp tục hỏi cài bản mới"
+    echo "  1. Gỡ bản cũ và tiếp tục hỏi cài bản mới (nhớ thoát ứng dụng zalo trước) "
     echo "  2. Hủy lệnh"
     echo
 
