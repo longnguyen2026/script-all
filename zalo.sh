@@ -61,14 +61,17 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
                 echo "Đang gỡ Zalo / Fzalo cũ..."
                 echo
 
-                # Dừng các tiến trình đang chạy
-                pkill -f '/opt/Zalo' 2>/dev/null || true
-                pkill -f '/opt/zalo' 2>/dev/null || true
-                pkill -f 'zalo-linux' 2>/dev/null || true
-                pkill -f 'fzalo' 2>/dev/null || true
-                pkill -f 'zalux' 2>/dev/null || true
-                pkill -f '\.local/opt/zalux' 2>/dev/null || true
-                pkill -f '\.local/opt/fzalo' 2>/dev/null || true
+                # Đóng toàn bộ tiến trình Zalo / Fzalo / Zalux
+                echo "Đang đóng tất cả tiến trình Zalo/Fzalo..."
+                
+                pkill -TERM -f '[z]alo|[f]zalo|[z]alux' 2>/dev/null || true
+                
+                sleep 2
+                
+                # Buộc đóng những tiến trình còn sót
+                pkill -KILL -f '[z]alo|[f]zalo|[z]alux' 2>/dev/null || true
+                
+                sleep 1
 
                 # Gỡ đúng các package đã tìm thấy
                 if [ -n "$ZALO_PKGS" ]; then
