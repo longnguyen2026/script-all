@@ -70,6 +70,13 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
                 pkill -f 'zalux' 2>/dev/null || true
                 pkill -f '\.local/opt/zalux' 2>/dev/null || true
                 pkill -f '\.local/opt/fzalo' 2>/dev/null || true
+                # Đóng toàn bộ tiến trình Zalo/Fzalo trước khi gỡ
+                echo "Đang đóng tất cả tiến trình Zalo..."
+
+                pkill -9 -f '[z]alo' 2>/dev/null || true
+                pkill -9 -f '[f]zalo' 2>/dev/null || true
+
+                sleep 2
 
                 # Gỡ đúng các package đã tìm thấy
                 if [ -n "$ZALO_PKGS" ]; then
