@@ -269,6 +269,159 @@ make_summary() {
     } | tee "$SUMMARY"
 }
 
+
+vietnamese_report() {
+    section "8. TẠO BÁO CÁO PHÂN TÍCH TIẾNG VIỆT"
+    local out="${REPORT_DIR}/BAO-CAO-PHAN-TICH-TIENG-VIET.txt"
+    local disk="${REPORT_DIR}/02-suc-khoe-o-dia.txt"
+    local mem="${REPORT_DIR}/03-ram-va-bo-nho.txt"
+    local cpu="${REPORT_DIR}/04-cpu-nhiet-do.txt"
+    local gpu="${REPORT_DIR}/05-gpu-va-driver.txt"
+    local crash="${REPORT_DIR}/06-phan-tich-treo-may.txt"
+
+    {
+        echo "============================================================"
+        echo "       BÁO CÁO CHẨN ĐOÁN MÁY TÍNH - LONG PRO"
+        echo "============================================================"
+        echo "Thời gian kiểm tra : $(date '+%d/%m/%Y %H:%M:%S')"
+        echo "Tên máy            : $(hostname)"
+        . /etc/os-release 2>/dev/null || true
+        echo "Hệ điều hành       : ${PRETTY_NAME:-Không xác định}"
+        echo "Phiên bản Kernel   : $(uname -r)"
+        echo
+        echo "MỤC ĐÍCH"
+        echo "Báo cáo này diễn giải các dấu hiệu kỹ thuật sang tiếng Việt,"
+        echo "nêu ảnh hưởng có thể có và hướng xử lý đề xuất."
+        echo "Đây là nhận định dựa trên log, không phải kết luận chắc chắn."
+        echo
+        echo "------------------------------------------------------------"
+        echo "1. Ổ CỨNG HDD / SSD / NVMe"
+        echo "------------------------------------------------------------"
+        if [[ -f "$disk" ]] && grep -Eiq 'SMART overall-health.*FAILED|Critical Warning:.*0x[1-9a-f]|Media and Data Integrity Errors:[[:space:]]*[1-9]|Current_Pending_Sector.*[1-9]|Offline_Uncorrectable.*[1-9]|Reallocated_Sector_Ct.*[1-9]|I/O error|medium error|uncorrectable|nvme.*(reset|timeout)' "$disk"; then
+            echo "KẾT QUẢ: CÓ DẤU HIỆU BẤT THƯỜNG - ƯU TIÊN KIỂM TRA."
+            echo "Giải thích: Hệ thống ghi nhận dấu hiệu lỗi đọc/ghi, lỗi dữ liệu,"
+            echo "cảnh báo SMART hoặc thiết bị lưu trữ bị mất phản hồi."
+            echo "Ảnh hưởng có thể có: máy chậm, ứng dụng đứng, treo khi mở tệp,"
+            echo "lỗi khởi động hoặc nguy cơ mất dữ liệu."
+            echo "HƯỚNG XỬ LÝ:"
+            echo "  1) Sao lưu dữ liệu quan trọng ngay sang ổ khác."
+            echo "  2) Kiểm tra lại SMART và ghi nhận chỉ số nào đang tăng."
+            echo "  3) Với ổ SATA: kiểm tra cáp dữ liệu và dây nguồn khi đã tắt máy."
+            echo "  4) Với NVMe: kiểm tra nhiệt độ, khe cắm và firmware từ nhà sản xuất."
+            echo "  5) Nếu lỗi tiếp tục tăng hoặc SMART báo FAILED, cân nhắc thay ổ."
+        else
+            echo "KẾT QUẢ: CHƯA THẤY DẤU HIỆU LỖI Ổ ĐĨA PHỔ BIẾN TRONG LOG."
+            echo "Lưu ý: không có cảnh báo không đồng nghĩa ổ đĩa chắc chắn tốt."
+        fi
+        echo
+        echo "------------------------------------------------------------"
+        echo "2. RAM VÀ BỘ NHỚ"
+        echo "------------------------------------------------------------"
+        if [[ -f "$mem" ]] && grep -Eiq 'out of memory|oom-killer|killed process' "$mem"; then
+            echo "KẾT QUẢ: PHÁT HIỆN DẤU HIỆU THIẾU BỘ NHỚ."
+            echo "Giải thích: Linux đã phải kết thúc một tiến trình vì hệ thống"
+            echo "không còn đủ bộ nhớ khả dụng tại thời điểm đó."
+            echo "Ảnh hưởng có thể có: ứng dụng tự đóng, máy phản hồi chậm,"
+            echo "có thể đứng khi nhiều ứng dụng cùng dùng RAM."
+            echo "HƯỚNG XỬ LÝ:"
+            echo "  1) Chạy 'free -h' để xem RAM và Swap."
+            echo "  2) Mở System Monitor, xác định ứng dụng dùng RAM bất thường."
+            echo "  3) Lưu công việc rồi đóng ứng dụng không cần thiết."
+            echo "  4) Kiểm tra ứng dụng có rò rỉ bộ nhớ và cân nhắc nâng RAM."
+        elif [[ -f "$mem" ]] && grep -Eiq 'EDAC|memory failure|MCE|hardware error' "$mem"; then
+            echo "KẾT QUẢ: CÓ LOG LIÊN QUAN LỖI BỘ NHỚ / PHẦN CỨNG."
+            echo "HƯỚNG XỬ LÝ:"
+            echo "  1) Sao lưu dữ liệu quan trọng."
+            echo "  2) Chạy MemTest86/Memtest86+ từ USB hoặc menu khởi động."
+            echo "  3) Nếu có lỗi, thử từng thanh RAM và từng khe cắm."
+            echo "  4) Kiểm tra tương thích RAM và thiết lập BIOS/UEFI."
+        else
+            echo "KẾT QUẢ: CHƯA THẤY DẤU HIỆU OOM HOẶC LỖI RAM TRONG LOG."
+            echo "Muốn kiểm tra RAM chuyên sâu, cần chạy MemTest86/Memtest86+."
+        fi
+        echo
+        echo "------------------------------------------------------------"
+        echo "3. CPU VÀ NHIỆT ĐỘ"
+        echo "------------------------------------------------------------"
+        if [[ -f "$cpu" ]] && grep -Eiq 'critical temperature|thermal shutdown|hard lockup|soft lockup|machine check|mce:' "$cpu"; then
+            echo "KẾT QUẢ: CÓ DẤU HIỆU LIÊN QUAN NHIỆT ĐỘ, CPU HOẶC KERNEL BỊ KHÓA."
+            echo "Giải thích: CPU quá nhiệt, lỗi phần cứng hoặc kernel không xử lý"
+            echo "được tác vụ trong thời gian dài có thể làm máy ngừng phản hồi."
+            echo "HƯỚNG XỬ LÝ:"
+            echo "  1) Kiểm tra quạt CPU và luồng gió trong thùng máy."
+            echo "  2) Vệ sinh bụi khi đã tắt máy và ngắt nguồn."
+            echo "  3) Theo dõi nhiệt độ bằng 'sensors'."
+            echo "  4) Nếu nhiệt độ cao bất thường, kiểm tra tản nhiệt và keo tản nhiệt."
+            echo "  5) Nếu Machine Check lặp lại, kiểm tra RAM, CPU, nguồn và bo mạch."
+        else
+            echo "KẾT QUẢ: CHƯA THẤY MẪU LỖI CPU/NHIỆT ĐỘ PHỔ BIẾN TRONG LOG."
+        fi
+        echo
+        echo "------------------------------------------------------------"
+        echo "4. GPU VÀ DRIVER ĐỒ HỌA"
+        echo "------------------------------------------------------------"
+        if [[ -f "$gpu" ]] && grep -Eiq 'GPU HANG|GPU reset|ring .*timeout|NVRM:.*Xid|amdgpu.*(timeout|reset|failed)|i915.*(hang|reset|error)' "$gpu"; then
+            echo "KẾT QUẢ: CÓ DẤU HIỆU GPU HOẶC DRIVER ĐỒ HỌA BỊ TREO/ĐẶT LẠI."
+            echo "Ảnh hưởng có thể có: màn hình đen, giao diện đứng, ứng dụng đồ họa"
+            echo "bị treo hoặc toàn bộ máy mất phản hồi."
+            echo "HƯỚNG XỬ LÝ:"
+            echo "  1) Ghi nhận model GPU, driver và phiên bản Kernel."
+            echo "  2) Cập nhật driver từ công cụ chính thức của Ubuntu/Linux Mint."
+            echo "  3) Nếu lỗi xuất hiện sau cập nhật, thử Kernel trước đó trong GRUB."
+            echo "  4) Kiểm tra nhiệt độ GPU và nguồn cấp nếu lỗi vẫn tái diễn."
+        else
+            echo "KẾT QUẢ: CHƯA THẤY MẪU LỖI GPU PHỔ BIẾN TRONG LOG."
+        fi
+        echo
+        echo "------------------------------------------------------------"
+        echo "5. NGUYÊN NHÂN MÁY TREO / LỊCH SỬ KHỞI ĐỘNG"
+        echo "------------------------------------------------------------"
+        if [[ -f "$crash" ]] && grep -Eiq 'kernel panic|Oops:|BUG:|soft lockup|hard lockup|watchdog|GPU HANG|GPU reset|ring .*timeout|I/O error|nvme.*(reset|timeout|error)|ata[0-9].*error|MCE|machine check|oom-killer|killed process|EXT4-fs error|BTRFS.*error' "$crash"; then
+            echo "KẾT QUẢ: TÌM THẤY DẤU HIỆU CẦN ĐỐI CHIẾU VỚI THỜI ĐIỂM TREO."
+            echo "Diễn giải từ khóa:"
+            grep -Eio 'kernel panic|Oops:|BUG:|soft lockup|hard lockup|watchdog|GPU HANG|GPU reset|ring .*timeout|I/O error|nvme[^[:cntrl:]]*(reset|timeout|error)|ata[0-9][^[:cntrl:]]*error|MCE|machine check|oom-killer|killed process|EXT4-fs error|BTRFS[^[:cntrl:]]*error' "$crash" | sort -fu | while IFS= read -r term; do
+                case "${term,,}" in
+                    *"gpu hang"*|*"gpu reset"*|*"ring "*timeout*) echo "  - $term: GPU/driver có thể đã ngừng phản hồi hoặc bị reset." ;;
+                    *"i/o error"*|*"nvme"*|*"ata"*) echo "  - $term: có thể có lỗi truy cập ổ đĩa hoặc kết nối lưu trữ." ;;
+                    *"oom-killer"*|*"killed process"*) echo "  - $term: hệ thống có thể đã thiếu RAM và phải kết thúc tiến trình." ;;
+                    *"soft lockup"*|*"hard lockup"*|*"kernel panic"*|*"oops:"*|*"bug:"*|*"watchdog"*) echo "  - $term: kernel/driver/CPU có thể bị kẹt; cần xem log xung quanh thời điểm lỗi." ;;
+                    *"mce"*|*"machine check"*) echo "  - $term: CPU báo lỗi kiểm tra phần cứng; cần kiểm tra nhiều linh kiện liên quan." ;;
+                    *"ext4-fs error"*|*"btrfs"*) echo "  - $term: hệ thống tệp có thể gặp lỗi; sao lưu trước khi sửa chữa." ;;
+                    *) echo "  - $term: dấu hiệu kỹ thuật cần kỹ thuật viên kiểm tra thêm." ;;
+                esac
+            done
+            echo "HƯỚNG XỬ LÝ CHUNG: xem ngày giờ trong log, đối chiếu lúc máy bị treo,"
+            echo "sau đó ưu tiên kiểm tra nhóm ổ đĩa, GPU, nhiệt độ hoặc RAM tương ứng."
+        else
+            echo "KẾT QUẢ: KHÔNG TÌM THẤY TỪ KHÓA LỖI TREO MÁY PHỔ BIẾN."
+            echo "Điều này không loại trừ treo cứng, lỗi nguồn, lỗi phần cứng chập chờn"
+            echo "hoặc trường hợp máy bị tắt cưỡng bức trước khi log được ghi."
+        fi
+        echo
+        echo "------------------------------------------------------------"
+        echo "6. GIẢI THÍCH CÁC MỨC ĐỘ"
+        echo "------------------------------------------------------------"
+        echo "NGUY HIỂM : sao lưu dữ liệu và ngừng các thao tác có nguy cơ làm nặng lỗi."
+        echo "CẢNH BÁO  : cần kiểm tra thêm, theo dõi và xử lý theo hướng dẫn."
+        echo "BÌNH THƯỜNG: chưa thấy dấu hiệu trong dữ liệu hiện có; không phải bảo đảm tuyệt đối."
+        echo
+        echo "------------------------------------------------------------"
+        echo "7. GIỚI HẠN CỦA BÁO CÁO"
+        echo "------------------------------------------------------------"
+        echo "- Log lần khởi động trước có thể không tồn tại nếu journal không lưu bền vững."
+        echo "- Treo cứng rồi giữ nút nguồn có thể làm mất những dòng log cuối."
+        echo "- SMART và log hệ điều hành không thay thế kiểm tra phần cứng trực tiếp."
+        echo "- Không chạy sửa filesystem, firmware hoặc phân vùng khi chưa sao lưu."
+        echo
+        echo "Thư mục chứa dữ liệu kỹ thuật gốc: $REPORT_DIR"
+        echo "============================================================"
+        echo "KẾT THÚC BÁO CÁO TIẾNG VIỆT"
+        echo "============================================================"
+    } | tee "$out"
+    echo
+    ok "Đã tạo báo cáo diễn giải tiếng Việt: $out"
+}
+
 run_all() {
     system_info
     disk_check
@@ -277,6 +430,7 @@ run_all() {
     gpu_check
     crash_analysis
     make_summary
+    vietnamese_report
     echo
     ok "Đã hoàn tất. Báo cáo tổng hợp: $SUMMARY"
 }
@@ -287,7 +441,7 @@ menu() {
         echo -e "${CYAN}============================================================${RESET}"
         echo -e "${CYAN} ${APP} v${VERSION}${RESET}"
         echo -e "${CYAN}============================================================${RESET}"
-        echo "1. Kiểm tra toàn bộ máy và đưa hướng xử lý"
+        echo "1. Kiểm tra toàn bộ máy + báo cáo phân tích tiếng Việt"
         echo "2. Kiểm tra ổ cứng HDD / SSD / NVMe"
         echo "3. Kiểm tra RAM và bộ nhớ"
         echo "4. Kiểm tra CPU và nhiệt độ"
