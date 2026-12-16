@@ -3,6 +3,7 @@
 # Read-only diagnostics. Does not repair disks, alter partitions, or run stress tests.
 set -Eeuo pipefail
 IFS=$'\n\t'
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 VERSION="1.1"
 APP="LONG PRO HARDWARE DIAGNOSTIC"
@@ -465,6 +466,21 @@ add_vietnamese_explanations_to_txt() {
     done
 }
 
+
+generate_xml_html_reports() {
+    section "9. XUẤT BÁO CÁO XML VÀ HTML"
+    if ! command -v python3 >/dev/null 2>&1; then
+        warn "Không tìm thấy Python 3; bỏ qua xuất XML/HTML. Cài python3 rồi chạy lại."
+        return
+    fi
+    if [[ ! -f "${SCRIPT_DIR}/report-generator.py" ]]; then
+        warn "Thiếu report-generator.py. Hãy tải đủ các tệp trong repository."
+        return
+    fi
+    python3 "${SCRIPT_DIR}/report-generator.py" "$REPORT_DIR"
+    ok "Đã tạo FULL-REPORT.xml và FULL-REPORT.html."
+}
+
 run_all() {
     system_info
     disk_check
@@ -475,6 +491,7 @@ run_all() {
     make_summary
     vietnamese_report
     add_vietnamese_explanations_to_txt
+    generate_xml_html_reports
     echo
     ok "Đã hoàn tất. Báo cáo tổng hợp: $SUMMARY"
 }
