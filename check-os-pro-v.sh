@@ -64,7 +64,7 @@ disk_check() {
     section "2. KIỂM TRA Ổ CỨNG HDD / SSD / NVMe"
     local out="${REPORT_DIR}/02-suc-khoe-o-dia.txt"
     {
-        echo "=== Danh sách ổ đĩa ==="
+        echo "=== DANH SÁCH Ổ ĐĨA ==="
         lsblk -d -o NAME,PATH,SIZE,MODEL,ROTA,TRAN 2>&1 || true
         echo
         if have smartctl; then
@@ -77,7 +77,7 @@ disk_check() {
             echo "Thiếu smartctl. Cài gói smartmontools để đọc dữ liệu SMART."
         fi
         echo
-        echo "=== Lỗi ổ đĩa trong nhật ký Kernel hiện tại ==="
+        echo "=== LỖI Ổ ĐĨA GHI NHẬN TRONG NHẬT KÝ KERNEL HIỆN TẠI ==="
         journalctl -k -b --no-pager 2>/dev/null | grep -Ei 'I/O error|medium error|uncorrect|ata[0-9].*error|nvme.*(error|reset|timeout)|buffer I/O|EXT4-fs error|BTRFS.*error' | tail -n 160 || true
     } | tee "$out"
 
@@ -101,14 +101,14 @@ memory_check() {
     section "3. KIỂM TRA RAM VÀ BỘ NHỚ"
     local out="${REPORT_DIR}/03-ram-va-bo-nho.txt"
     {
-        echo "=== Tình trạng RAM ==="; free -h
+        echo "=== TÌNH TRẠNG BỘ NHỚ RAM ==="; free -h
         echo
-        echo "=== Swap ==="; swapon --show 2>&1 || true
+        echo "=== BỘ NHỚ HOÁN ĐỔI SWAP ==="; swapon --show 2>&1 || true
         echo
-        echo "=== Dấu hiệu OOM / lỗi RAM phần cứng ==="
+        echo "=== DẤU HIỆU THIẾU RAM / LỖI BỘ NHỚ PHẦN CỨNG ==="
         journalctl -k -b --no-pager 2>/dev/null | grep -Ei 'out of memory|oom-killer|killed process|memory failure|EDAC|MCE|hardware error' | tail -n 160 || true
         echo
-        echo "=== Thông tin khe RAM (nếu BIOS cung cấp) ==="
+        echo "=== THÔNG TIN KHE RAM DO BIOS CUNG CẤP ==="
         if have dmidecode; then run_priv dmidecode --type memory 2>&1 | grep -Ei 'Locator:|Size:|Type:|Speed:|Configured Memory Speed:|Manufacturer:|Part Number:' || true
         else echo "Không có dmidecode."; fi
     } | tee "$out"
@@ -136,12 +136,12 @@ cpu_temperature_check() {
     section "4. KIỂM TRA CPU VÀ NHIỆT ĐỘ"
     local out="${REPORT_DIR}/04-cpu-nhiet-do.txt"
     {
-        echo "=== Tải hệ thống ==="; uptime
+        echo "=== MỨC TẢI HỆ THỐNG ==="; uptime
         echo
-        echo "=== Cảm biến nhiệt độ ==="
+        echo "=== SỐ ĐO CẢM BIẾN NHIỆT ĐỘ ==="
         if have sensors; then sensors 2>&1 || true; else echo "Thiếu lm-sensors."; fi
         echo
-        echo "=== Log nhiệt độ / CPU lockup / Machine Check ==="
+        echo "=== NHẬT KÝ NHIỆT ĐỘ / CPU BỊ KẸT / KIỂM TRA LỖI PHẦN CỨNG ==="
         journalctl -k -b --no-pager 2>/dev/null | grep -Ei 'thermal|temperature|critical temperature|throttl|machine check|mce:|hardware error|watchdog|soft lockup|hard lockup' | tail -n 180 || true
     } | tee "$out"
     if grep -Eiq 'critical temperature|thermal shutdown|hard lockup|soft lockup|machine check|mce:' "$out"; then
@@ -163,12 +163,12 @@ gpu_check() {
     section "5. KIỂM TRA GPU VÀ DRIVER ĐỒ HỌA"
     local out="${REPORT_DIR}/05-gpu-va-driver.txt"
     {
-        echo "=== GPU và driver đang sử dụng ==="; lspci -nnk 2>&1 | grep -A5 -Ei 'VGA|3D|Display' || true
+        echo "=== CARD ĐỒ HỌA VÀ TRÌNH ĐIỀU KHIỂN ĐANG SỬ DỤNG ==="; lspci -nnk 2>&1 | grep -A5 -Ei 'VGA|3D|Display' || true
         echo
-        echo "=== Log GPU ==="
+        echo "=== NHẬT KÝ LỖI CARD ĐỒ HỌA ==="
         journalctl -k -b --no-pager 2>/dev/null | grep -Ei 'amdgpu|i915|xe .*gpu|NVRM|nvidia|nouveau|GPU HANG|ring .*timeout|GPU reset|drm.*(error|fail|timeout)' | tail -n 220 || true
         echo
-        echo "=== NVIDIA (nếu có) ==="
+        echo "=== THÔNG TIN NVIDIA (NẾU CÓ) ==="
         if have nvidia-smi; then nvidia-smi 2>&1 || true; else echo "Không có nvidia-smi hoặc máy không dùng NVIDIA."; fi
     } | tee "$out"
     if grep -Eiq 'GPU HANG|GPU reset|ring .*timeout|NVRM:.*Xid|amdgpu.*(timeout|reset|failed)|i915.*(hang|reset|error)' "$out"; then
@@ -190,16 +190,16 @@ crash_analysis() {
     section "6. PHÂN TÍCH TREO MÁY VÀ LẦN KHỞI ĐỘNG TRƯỚC"
     local out="${REPORT_DIR}/06-phan-tich-treo-may.txt"
     {
-        echo "=== Danh sách các lần khởi động được lưu ==="
+        echo "=== DANH SÁCH CÁC LẦN KHỞI ĐỘNG ĐÃ LƯU ==="
         journalctl --list-boots --no-pager 2>&1 || true
         echo
-        echo "=== Cảnh báo và lỗi của lần khởi động trước ==="
+        echo "=== CẢNH BÁO VÀ LỖI TRONG LẦN KHỞI ĐỘNG TRƯỚC ==="
         journalctl -b -1 -p warning..alert --no-pager -o short-iso 2>&1 | tail -n 500 || true
         echo
-        echo "=== Dấu hiệu treo máy của lần khởi động trước ==="
+        echo "=== DẤU HIỆU CÓ THỂ LIÊN QUAN ĐẾN TREO MÁY Ở LẦN KHỞI ĐỘNG TRƯỚC ==="
         journalctl -b -1 --no-pager -o short-iso 2>/dev/null | grep -Ei 'kernel panic|Oops:|BUG:|soft lockup|hard lockup|watchdog|GPU HANG|GPU reset|ring .*timeout|I/O error|nvme.*(reset|timeout|error)|ata[0-9].*error|MCE|machine check|thermal|oom-killer|killed process|EXT4-fs error|BTRFS.*error|Call Trace' | tail -n 320 || true
         echo
-        echo "=== Dấu hiệu treo máy của lần khởi động hiện tại ==="
+        echo "=== DẤU HIỆU CÓ THỂ LIÊN QUAN ĐẾN TREO MÁY Ở LẦN KHỞI ĐỘNG HIỆN TẠI ==="
         journalctl -b --no-pager -o short-iso 2>/dev/null | grep -Ei 'kernel panic|Oops:|BUG:|soft lockup|hard lockup|watchdog|GPU HANG|GPU reset|ring .*timeout|I/O error|nvme.*(reset|timeout|error)|ata[0-9].*error|MCE|machine check|thermal|oom-killer|killed process|EXT4-fs error|BTRFS.*error' | tail -n 320 || true
     } | tee "$out"
 
@@ -422,6 +422,49 @@ vietnamese_report() {
     ok "Đã tạo báo cáo diễn giải tiếng Việt: $out"
 }
 
+
+add_vietnamese_explanations_to_txt() {
+    local f name explanation tmp
+    for f in "${REPORT_DIR}"/*.txt; do
+        [[ -f "$f" ]] || continue
+        [[ "$f" == "$LOG" ]] && continue
+        name="$(basename "$f")"
+        case "$name" in
+            01-thong-tin-may.txt)
+                explanation="TÀI LIỆU NÀY GHI NHẬN CẤU HÌNH MÁY. Dùng để xác định hệ điều hành, phiên bản nhân Linux, CPU, RAM, GPU, ổ đĩa và dung lượng còn trống. Các dòng thông số do hệ điều hành cung cấp được giữ nguyên để tránh dịch sai tên linh kiện và giá trị kỹ thuật." ;;
+            02-suc-khoe-o-dia.txt)
+                explanation="TÀI LIỆU KIỂM TRA Ổ ĐĨA. SMART PASSED nghĩa là phép tự đánh giá tổng thể chưa báo hỏng; không bảo đảm ổ đĩa chắc chắn tốt. Reallocated Sector là sector đã được thay thế; Current Pending Sector là sector đang chờ xử lý; Media and Data Integrity Errors là lỗi dữ liệu/phương tiện NVMe; I/O Error là lỗi đọc/ghi. Nếu xuất hiện lỗi đọc/ghi hoặc SMART FAILED, hãy sao lưu dữ liệu trước." ;;
+            03-ram-va-bo-nho.txt)
+                explanation="TÀI LIỆU KIỂM TRA RAM. OOM/Killed process nghĩa là Linux đã kết thúc tiến trình do thiếu bộ nhớ. EDAC/MCE/Memory failure có thể liên quan lỗi bộ nhớ hoặc phần cứng và cần kiểm tra thêm. Muốn kiểm tra RAM chuyên sâu, hãy chạy MemTest86/Memtest86+ từ USB." ;;
+            04-cpu-nhiet-do.txt)
+                explanation="TÀI LIỆU KIỂM TRA CPU VÀ NHIỆT ĐỘ. Critical temperature/Thermal shutdown là dấu hiệu quá nhiệt nghiêm trọng; Soft lockup/Hard lockup là nhân Linux hoặc CPU không xử lý tác vụ đúng hạn; Machine Check/MCE là báo cáo lỗi phần cứng từ CPU. Kiểm tra quạt, bụi, tản nhiệt và đối chiếu log trước khi kết luận." ;;
+            05-gpu-va-driver.txt)
+                explanation="TÀI LIỆU KIỂM TRA CARD ĐỒ HỌA. GPU HANG/GPU reset/ring timeout cho thấy GPU hoặc trình điều khiển có thể đã ngừng phản hồi và bị đặt lại. NVRM Xid là mã lỗi từ trình điều khiển NVIDIA. Đối chiếu thời điểm lỗi, phiên bản Kernel và driver; không tự ý cài driver từ nguồn không rõ." ;;
+            06-phan-tich-treo-may.txt)
+                explanation="TÀI LIỆU PHÂN TÍCH TREO MÁY. Boot -1 là lần khởi động trước; Kernel panic/Oops là lỗi nghiêm trọng của nhân Linux; I/O error là lỗi truy cập dữ liệu; GPU reset là GPU/driver bị đặt lại; OOM là thiếu bộ nhớ. Nếu máy bị tắt cưỡng bức, những dòng log cuối có thể chưa kịp lưu. Các dòng log nguyên bản được giữ lại để kỹ thuật viên tra cứu chính xác." ;;
+            BAO-CAO-TONG-HOP.txt)
+                explanation="BÁO CÁO TỔNG HỢP BẰNG TIẾNG VIỆT. Các dấu hiệu được tìm theo từ khóa trong nhật ký; đây là cảnh báo cần kiểm tra, không phải kết luận chắc chắn linh kiện hỏng. Hãy đọc báo cáo phân tích tiếng Việt và tệp kỹ thuật tương ứng." ;;
+            BAO-CAO-PHAN-TICH-TIENG-VIET.txt)
+                explanation="ĐÂY LÀ BÁO CÁO DIỄN GIẢI BẰNG TIẾNG VIỆT, GỒM DẤU HIỆU, ẢNH HƯỞNG CÓ THỂ CÓ VÀ HƯỚNG XỬ LÝ. Các tên lỗi chuẩn như SMART, NVMe, OOM, GPU HANG và Kernel panic được giữ nguyên để tra cứu tài liệu kỹ thuật." ;;
+            nhat-ky-chay.txt)
+                explanation="NHẬT KÝ CHẠY CHƯƠNG TRÌNH. Chứa thời gian, tiến trình kiểm tra và thông báo từ các công cụ hệ thống. Một số kết quả nguyên bản bằng tiếng Anh được giữ lại để không làm thay đổi dữ liệu kỹ thuật." ;;
+            *) explanation="TỆP DỮ LIỆU CHẨN ĐOÁN. Nội dung có thể bao gồm thông số và thông báo gốc từ Kernel hoặc công cụ hệ thống; các thuật ngữ chuẩn được giữ nguyên nhằm bảo đảm khả năng đối chiếu." ;;
+        esac
+        tmp="${f}.tmp"
+        {
+            echo "============================================================"
+            echo "GIẢI THÍCH NỘI DUNG BẰNG TIẾNG VIỆT"
+            echo "============================================================"
+            echo "$explanation"
+            echo
+            echo "PHẦN DỮ LIỆU KỸ THUẬT GỐC BẮT ĐẦU BÊN DƯỚI"
+            echo "------------------------------------------------------------"
+            cat "$f"
+        } > "$tmp"
+        mv "$tmp" "$f"
+    done
+}
+
 run_all() {
     system_info
     disk_check
@@ -431,6 +474,7 @@ run_all() {
     crash_analysis
     make_summary
     vietnamese_report
+    add_vietnamese_explanations_to_txt
     echo
     ok "Đã hoàn tất. Báo cáo tổng hợp: $SUMMARY"
 }
