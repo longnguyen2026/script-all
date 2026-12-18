@@ -2,9 +2,9 @@
 ````bash
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu.sh)
 ````
-### Menu 2 dạng
+### Truy vết máy in lỗi spam
 ````bash
-bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/menu2.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/trace-printer.sh)
 ````
 
 ## Lệnh cài Font-VNI
