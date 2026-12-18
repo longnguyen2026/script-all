@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-printer.sh - Scan nhieu may in mang, chon STT theo day IP, truy vet may tram gui job
+# trace-printer.sh - Scan may in mang nhanh/on dinh, chon STT theo day IP, truy vet may tram gui job
 # Tuong thich: Linux Mint / Kubuntu / Ubuntu
 
 set -u
@@ -23,32 +23,19 @@ fi
 
 ARG_IP=""
 CAPTURE_SEC=25
+SWEEP_SEC=6
 NON_INTERACTIVE=0
 NO_SWEEP=0
 EXTRA_IPS=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --ip)
-            ARG_IP="${2:-}"
-            shift 2
-            ;;
-        --time)
-            CAPTURE_SEC="${2:-25}"
-            shift 2
-            ;;
-        --ips)
-            EXTRA_IPS="${2:-}"
-            shift 2
-            ;;
-        --no-sweep)
-            NO_SWEEP=1
-            shift
-            ;;
-        -y|--yes)
-            NON_INTERACTIVE=1
-            shift
-            ;;
+        --ip)        ARG_IP="${2:-}"; shift 2 ;;
+        --time)      CAPTURE_SEC="${2:-25}"; shift 2 ;;
+        --sweep-sec) SWEEP_SEC="${2:-6}"; shift 2 ;;
+        --ips)       EXTRA_IPS="${2:-}"; shift 2 ;;
+        --no-sweep)  NO_SWEEP=1; shift ;;
+        -y|--yes)    NON_INTERACTIVE=1; shift ;;
         *)
             if [[ -z "$ARG_IP" && "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
                 ARG_IP="$1"
@@ -74,10 +61,7 @@ cleanup() {
 trap cleanup EXIT
 
 read_tty() {
-    local prompt="$1"
-    local out_var="$2"
-    local val=""
-
+    local prompt="$1" out_var="$2" val=""
     if [[ -r /dev/tty ]]; then
         read -r -p "$prompt" val < /dev/tty || val=""
     elif [[ -t 0 ]]; then
@@ -107,13 +91,12 @@ detect_net() {
 }
 
 get_printer_label() {
-    local ip="$1"
-    local label=""
+    local ip="$1" label=""
     if command -v lpstat >/dev/null 2>&1; then
         label=$(lpstat -t 2>/dev/null | awk -v tip="$ip" '$0 ~ tip {print; exit}' | sed -E 's/.*device for ([^:]+):.*/\1/')
     fi
     if [[ -z "$label" ]] && command -v curl >/dev/null 2>&1; then
-        label=$(curl -fsS --max-time 1 "http://${ip}/" 2>/dev/null \
+        label=$(curl -fsS --connect-timeout 0.5 --max-time 1 "http://${ip}/" 2>/dev/null \
             | tr '\n' ' ' \
             | sed -n 's/.*<title[^>]*>\([^<]*\)<\/title>.*/\1/Ip' \
             | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | head -c 45 || true)
@@ -122,14 +105,58 @@ get_printer_label() {
 }
 
 probe_open_ports() {
-    local ip="$1"
-    local openp=""
-    if command -v nc >/dev/null 2>&1; then
-        for p in 9100 631 515 80 443; do
-            nc -z -w 1 "$ip" "$p" >/dev/null 2>&1 && openp+="${p},"
+    local ip="$1" openp=""
+    command -v nc >/dev/null 2>&1 || { echo ""; return; }
+    for p in 9100 631 515 80; do
+        nc -z -w 1 "$ip" "$p" >/dev/null 2>&1 && openp+="${p},"
+    done
+    echo "${openp%,}"
+}
+
+fast_discover_hosts() {
+    local out_file="$1"
+    : > "$out_file"
+
+    if [[ -n "${IFACE:-}" ]] && command -v arp-scan >/dev/null 2>&1; then
+        info "Dang quet ARP nhanh bang arp-scan tren ${IFACE}..."
+        timeout "$SWEEP_SEC" arp-scan --interface="$IFACE" --localnet --numeric --quiet 2>/dev/null \
+            | awk '/^([0-9]{1,3}\.){3}[0-9]{1,3}[[:space:]]/{print $1}' >> "$out_file" || true
+    elif [[ -n "${SUBNET_CIDR:-}" ]] && command -v fping >/dev/null 2>&1; then
+        info "Dang quet nhanh bang fping tren ${SUBNET_CIDR}..."
+        timeout "$SWEEP_SEC" fping -a -q -g "$SUBNET_CIDR" 2>/dev/null >> "$out_file" || true
+    elif [[ -n "${LOCAL_IP:-}" ]]; then
+        local net_prefix="${LOCAL_IP%.*}"
+        info "Dang moi ping nhanh ${net_prefix}.0/24 (gioi han ${SWEEP_SEC}s)..."
+        timeout "$SWEEP_SEC" bash -c '
+            prefix="$1"; self="$2"
+            for i in $(seq 1 254); do
+                [[ "$i" -eq "$self" ]] && continue
+                ping -c 1 -W 1 "${prefix}.${i}" >/dev/null 2>&1 &
+            done
+            wait
+        ' _ "$net_prefix" "${LOCAL_IP##*.}" 2>/dev/null || true
+    fi
+
+    if [[ -n "${IFACE:-}" ]]; then
+        ip neigh show dev "$IFACE" 2>/dev/null \
+            | awk '/([0-9]{1,3}\.){3}[0-9]{1,3}/{print $1}' >> "$out_file" || true
+    fi
+
+    if [[ -n "${LOCAL_IP:-}" ]]; then
+        for last in 10 13 16; do
+            echo "${LOCAL_IP%.*}.${last}" >> "$out_file"
         done
     fi
-    echo "${openp%,}"
+
+    if [[ -n "$EXTRA_IPS" ]]; then
+        IFS=',' read -ra eips <<< "$EXTRA_IPS"
+        for eip in "${eips[@]}"; do
+            eip=$(echo "$eip" | xargs)
+            is_ipv4 "$eip" && echo "$eip" >> "$out_file"
+        done
+    fi
+
+    sort -u -o "$out_file" "$out_file"
 }
 
 scan_and_select_printer() {
@@ -168,7 +195,6 @@ scan_and_select_printer() {
         fi
     }
 
-    # 1. Tu queue CUPS & /etc/cups/printers.conf
     if command -v lpstat >/dev/null 2>&1; then
         while IFS= read -r line; do
             local qip
@@ -182,61 +208,52 @@ scan_and_select_printer() {
         done < <(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /etc/cups/printers.conf 2>/dev/null || true)
     fi
 
-    # 2. Moi ping/ARP nhanh dai /24 + cac IP uu tien (10, 13, 16) + EXTRA_IPS
-    if [[ "$NO_SWEEP" -eq 0 && -n "${LOCAL_IP:-}" && -n "${IFACE:-}" ]]; then
-        local net_prefix="${LOCAL_IP%.*}"
-        info "Dang moi ping/ARP nhanh dai ${net_prefix}.0/24 (bao gom .10, .13, .16)..."
-        for host_i in $(seq 1 254); do
-            [[ "$host_i" -eq "${LOCAL_IP##*.}" ]] && continue
-            ping -c 1 -W 1 "${net_prefix}.${host_i}" >/dev/null 2>&1 &
-            (( host_i % 32 == 0 )) && wait
-        done
-        wait
-    fi
+    local hosts_file probe_file
+    hosts_file=$(mktemp /tmp/printer-hosts.XXXXXX)
+    probe_file=$(mktemp /tmp/printer-ports.XXXXXX)
 
-    # 3. Quet nmap neu co (quet ca 80,443 de bat may in web/IPP)
-    if [[ -n "${SUBNET_CIDR:-}" ]] && command -v nmap >/dev/null 2>&1; then
-        info "Dang scan cong 9100,631,515,80,443 tren ${SUBNET_CIDR}..."
-        while IFS= read -r line; do
-            local nip nports
-            nip=$(echo "$line" | awk '{print $1}')
-            nports=$(echo "$line" | awk '{print $2}')
-            [[ -n "$nip" ]] && upsert_entry "$nip" "NMAP" "$nports"
-        done < <(nmap -n -p 9100,631,515,80,443 --open -T4 "$SUBNET_CIDR" 2>/dev/null \
-            | awk '/Nmap scan report for/{ip=$NF; gsub(/[()]/,"",ip); p=""} /^[0-9]+\/tcp[[:space:]]+open/{split($1,a,"/"); p=(p==""?a[1]:p","a[1])} /^MAC Address:|^Nmap done/{if(p!="") print ip, p; p=""}')
-    fi
-
-    # 4. Do cong truc tiep tren cac IP co trong ARP + danh sach bo sung
-    declare -a scan_targets=()
-    if [[ -n "${IFACE:-}" ]]; then
-        while IFS= read -r aip; do
-            is_ipv4 "$aip" && scan_targets+=("$aip")
-        done < <(ip neigh show dev "$IFACE" 2>/dev/null | awk '/([0-9]{1,3}\.){3}[0-9]{1,3}/{print $1}' | sort -u)
-    fi
-    if [[ -n "${LOCAL_IP:-}" ]]; then
-        for last in 10 13 16; do
-            scan_targets+=("${LOCAL_IP%.*}.${last}")
-        done
-    fi
-    if [[ -n "$EXTRA_IPS" ]]; then
-        IFS=',' read -ra eips <<< "$EXTRA_IPS"
-        for eip in "${eips[@]}"; do
-            eip=$(echo "$eip" | xargs)
-            is_ipv4 "$eip" && scan_targets+=("$eip")
-        done
-    fi
-
-    for tip in $(printf "%s\n" "${scan_targets[@]}" | sort -u); do
-        local openp
-        openp=$(probe_open_ports "$tip")
-        if [[ -n "$openp" ]]; then
-            upsert_entry "$tip" "SCAN" "$openp"
+    if [[ "$NO_SWEEP" -eq 0 ]]; then
+        fast_discover_hosts "$hosts_file"
+    else
+        [[ -n "${IFACE:-}" ]] && ip neigh show dev "$IFACE" 2>/dev/null | awk '/([0-9]{1,3}\.){3}[0-9]{1,3}/{print $1}' > "$hosts_file" || : > "$hosts_file"
+        if [[ -n "${LOCAL_IP:-}" ]]; then
+            for last in 10 13 16; do echo "${LOCAL_IP%.*}.${last}" >> "$hosts_file"; done
         fi
-    done
+        if [[ -n "$EXTRA_IPS" ]]; then
+            IFS=',' read -ra eips <<< "$EXTRA_IPS"
+            for eip in "${eips[@]}"; do
+                eip=$(echo "$eip" | xargs)
+                is_ipv4 "$eip" && echo "$eip" >> "$hosts_file"
+            done
+        fi
+        sort -u -o "$hosts_file" "$hosts_file"
+    fi
 
-    # Fallback neu khong co may nao mo cong in
+    info "Dang do cong in (9100,631,515,80) song song..."
+    local jobs_active=0
+    while IFS= read -r tip; do
+        is_ipv4 "$tip" || continue
+        [[ "$tip" == "${LOCAL_IP:-}" ]] && continue
+        (
+            openp=$(probe_open_ports "$tip")
+            [[ -n "$openp" ]] && printf "%s|%s\n" "$tip" "$openp" >> "$probe_file"
+        ) &
+        jobs_active=$((jobs_active + 1))
+        if (( jobs_active >= 24 )); then
+            wait -n 2>/dev/null || wait
+            jobs_active=$((jobs_active - 1))
+        fi
+    done < "$hosts_file"
+    wait
+
+    while IFS='|' read -r tip openp; do
+        [[ -n "$tip" ]] && upsert_entry "$tip" "PROBE" "$openp"
+    done < "$probe_file"
+
+    rm -f "$hosts_file" "$probe_file"
+
     if [[ ${#entries[@]} -eq 0 && -n "${IFACE:-}" ]]; then
-        warn "Khong tu tim thay may in mo cong 9100/631/515/80/443. Liet ke IP ARP:"
+        warn "Khong thay may in mo cong in. Liet ke ARP:"
         while IFS= read -r aip; do
             is_ipv4 "$aip" || continue
             [[ "$aip" == "${LOCAL_IP:-}" ]] && continue
