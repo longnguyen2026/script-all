@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# trace-printer.sh - Scan máy in & dãy IP đang share, chọn số máy in, truy vết máy trạm gửi job
-# Tương thích: Linux Mint / Kubuntu / Ubuntu
+# trace-printer.sh - Scan nhieu may in mang, chon STT theo day IP, truy vet may tram gui job
+# Tuong thich: Linux Mint / Kubuntu / Ubuntu
 
 set -u
 
@@ -17,13 +17,15 @@ warn() { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 err()  { echo -e "${RED}[ERR]${NC} $*" >&2; }
 
 if [[ "${EUID}" -ne 0 ]]; then
-    err "Chạy bằng sudo: curl -fsSL <URL> -o /tmp/trace-printer.sh && sudo bash /tmp/trace-printer.sh"
+    err "Chay bang sudo: curl -fsSL <URL> -o /tmp/trace-printer.sh && sudo bash /tmp/trace-printer.sh"
     exit 1
 fi
 
 ARG_IP=""
 CAPTURE_SEC=25
 NON_INTERACTIVE=0
+NO_SWEEP=0
+EXTRA_IPS=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -34,6 +36,14 @@ while [[ $# -gt 0 ]]; do
         --time)
             CAPTURE_SEC="${2:-25}"
             shift 2
+            ;;
+        --ips)
+            EXTRA_IPS="${2:-}"
+            shift 2
+            ;;
+        --no-sweep)
+            NO_SWEEP=1
+            shift
             ;;
         -y|--yes)
             NON_INTERACTIVE=1
@@ -56,6 +66,7 @@ SUBNET_CIDR=""
 PRINTER_IP=""
 SUSPECT_IP=""
 TMP_PCAP=""
+REPORT_DIR="/var/log/trace-printer"
 
 cleanup() {
     [[ -n "${TMP_PCAP:-}" && -f "$TMP_PCAP" ]] && rm -f "$TMP_PCAP"
@@ -110,84 +121,135 @@ get_printer_label() {
     echo "${label:-Network Printer}"
 }
 
+probe_open_ports() {
+    local ip="$1"
+    local openp=""
+    if command -v nc >/dev/null 2>&1; then
+        for p in 9100 631 515 80 443; do
+            nc -z -w 1 "$ip" "$p" >/dev/null 2>&1 && openp+="${p},"
+        done
+    fi
+    echo "${openp%,}"
+}
+
 scan_and_select_printer() {
     detect_net
     if [[ -n "$ARG_IP" ]]; then
         if ! is_ipv4 "$ARG_IP"; then
-            err "IP không hợp lệ: $ARG_IP"
+            err "IP khong hop le: $ARG_IP"
             exit 1
         fi
         PRINTER_IP="$ARG_IP"
         return
     fi
 
-    echo -e "\n${BOLD}=== SCAN MÁY IN TRONG MẠNG (${SUBNET_CIDR:-N/A} | IFACE: ${IFACE:-N/A}) ===${NC}"
+    echo -e "\n${BOLD}=== SCAN MAY IN TRONG MANG (${SUBNET_CIDR:-N/A} | IFACE: ${IFACE:-N/A}) ===${NC}"
     declare -a entries=()
-    declare -A seen=()
+    declare -A entry_idx=()
 
-    add_entry() {
+    upsert_entry() {
         local ip="$1" src="$2" ports="$3"
         is_ipv4 "$ip" || return
         [[ "$ip" == "${LOCAL_IP:-}" ]] && return
-        if [[ -z "${seen[$ip]:-}" ]]; then
-            seen[$ip]=1
-            local subnet_prefix label
-            subnet_prefix="${ip%.*}.0/24"
-            label=$(get_printer_label "$ip")
+        local subnet_prefix="${ip%.*}.0/24"
+        local label
+        label=$(get_printer_label "$ip")
+
+        if [[ -n "${entry_idx[$ip]:-}" ]]; then
+            local idx="${entry_idx[$ip]}"
+            IFS='|' read -r o_ip o_sub o_src o_ports o_label <<< "${entries[$idx]}"
+            [[ "$o_src" != *"$src"* ]] && o_src="${o_src}+${src}"
+            [[ -n "$ports" && "$o_ports" != *"$ports"* ]] && o_ports="${o_ports:-}${o_ports:+,}${ports}"
+            [[ "$o_label" == "Network Printer" && "$label" != "Network Printer" ]] && o_label="$label"
+            entries[$idx]="${o_ip}|${o_sub}|${o_src}|${o_ports}|${o_label}"
+        else
+            entry_idx[$ip]="${#entries[@]}"
             entries+=("${ip}|${subnet_prefix}|${src}|${ports}|${label}")
         fi
     }
 
+    # 1. Tu queue CUPS & /etc/cups/printers.conf
     if command -v lpstat >/dev/null 2>&1; then
         while IFS= read -r line; do
             local qip
             qip=$(echo "$line" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1 || true)
-            [[ -n "$qip" ]] && add_entry "$qip" "CUPS" "9100/631"
+            [[ -n "$qip" ]] && upsert_entry "$qip" "CUPS" "9100/631"
         done < <(lpstat -t 2>/dev/null | grep -E "device for|socket://|ipp://|http://" || true)
     fi
     if [[ -r /etc/cups/printers.conf ]]; then
         while IFS= read -r qip; do
-            add_entry "$qip" "CUPS-CONF" "9100/631"
+            upsert_entry "$qip" "CUPS-CONF" "9100/631"
         done < <(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /etc/cups/printers.conf 2>/dev/null || true)
     fi
 
+    # 2. Moi ping/ARP nhanh dai /24 + cac IP uu tien (10, 13, 16) + EXTRA_IPS
+    if [[ "$NO_SWEEP" -eq 0 && -n "${LOCAL_IP:-}" && -n "${IFACE:-}" ]]; then
+        local net_prefix="${LOCAL_IP%.*}"
+        info "Dang moi ping/ARP nhanh dai ${net_prefix}.0/24 (bao gom .10, .13, .16)..."
+        for host_i in $(seq 1 254); do
+            [[ "$host_i" -eq "${LOCAL_IP##*.}" ]] && continue
+            ping -c 1 -W 1 "${net_prefix}.${host_i}" >/dev/null 2>&1 &
+            (( host_i % 32 == 0 )) && wait
+        done
+        wait
+    fi
+
+    # 3. Quet nmap neu co (quet ca 80,443 de bat may in web/IPP)
     if [[ -n "${SUBNET_CIDR:-}" ]] && command -v nmap >/dev/null 2>&1; then
-        info "Đang scan cổng 9100,631,515 trên ${SUBNET_CIDR}..."
+        info "Dang scan cong 9100,631,515,80,443 tren ${SUBNET_CIDR}..."
         while IFS= read -r line; do
             local nip nports
             nip=$(echo "$line" | awk '{print $1}')
             nports=$(echo "$line" | awk '{print $2}')
-            [[ -n "$nip" ]] && add_entry "$nip" "NMAP" "$nports"
-        done < <(nmap -n -p 9100,631,515 --open -T4 "$SUBNET_CIDR" 2>/dev/null \
+            [[ -n "$nip" ]] && upsert_entry "$nip" "NMAP" "$nports"
+        done < <(nmap -n -p 9100,631,515,80,443 --open -T4 "$SUBNET_CIDR" 2>/dev/null \
             | awk '/Nmap scan report for/{ip=$NF; gsub(/[()]/,"",ip); p=""} /^[0-9]+\/tcp[[:space:]]+open/{split($1,a,"/"); p=(p==""?a[1]:p","a[1])} /^MAC Address:|^Nmap done/{if(p!="") print ip, p; p=""}')
     fi
 
-    if command -v nc >/dev/null 2>&1 && [[ -n "${IFACE:-}" ]]; then
+    # 4. Do cong truc tiep tren cac IP co trong ARP + danh sach bo sung
+    declare -a scan_targets=()
+    if [[ -n "${IFACE:-}" ]]; then
         while IFS= read -r aip; do
-            local openp=""
-            for p in 9100 631 515; do
-                nc -z -w 1 "$aip" "$p" >/dev/null 2>&1 && openp+="${p},"
-            done
-            openp="${openp%,}"
-            [[ -n "$openp" ]] && add_entry "$aip" "SCAN" "$openp"
+            is_ipv4 "$aip" && scan_targets+=("$aip")
         done < <(ip neigh show dev "$IFACE" 2>/dev/null | awk '/([0-9]{1,3}\.){3}[0-9]{1,3}/{print $1}' | sort -u)
     fi
+    if [[ -n "${LOCAL_IP:-}" ]]; then
+        for last in 10 13 16; do
+            scan_targets+=("${LOCAL_IP%.*}.${last}")
+        done
+    fi
+    if [[ -n "$EXTRA_IPS" ]]; then
+        IFS=',' read -ra eips <<< "$EXTRA_IPS"
+        for eip in "${eips[@]}"; do
+            eip=$(echo "$eip" | xargs)
+            is_ipv4 "$eip" && scan_targets+=("$eip")
+        done
+    fi
 
+    for tip in $(printf "%s\n" "${scan_targets[@]}" | sort -u); do
+        local openp
+        openp=$(probe_open_ports "$tip")
+        if [[ -n "$openp" ]]; then
+            upsert_entry "$tip" "SCAN" "$openp"
+        fi
+    done
+
+    # Fallback neu khong co may nao mo cong in
     if [[ ${#entries[@]} -eq 0 && -n "${IFACE:-}" ]]; then
-        warn "Không tự tìm thấy máy in mở cổng 9100/631/515. Liệt kê toàn bộ IP ARP để chọn:"
+        warn "Khong tu tim thay may in mo cong 9100/631/515/80/443. Liet ke IP ARP:"
         while IFS= read -r aip; do
             is_ipv4 "$aip" || continue
             [[ "$aip" == "${LOCAL_IP:-}" ]] && continue
-            entries+=("${aip}|${aip%.*}.0/24|ARP|-|Host")
+            upsert_entry "$aip" "ARP" "-"
         done < <(ip neigh show dev "$IFACE" 2>/dev/null | awk '/([0-9]{1,3}\.){3}[0-9]{1,3}/{print $1}' | sort -u)
     fi
 
     echo ""
-    printf "%-4s %-15s %-13s %-9s %-10s %s\n" "STT" "IP MÁY IN" "DÃY MẠNG" "NGUỒN" "PORTS" "TÊN / QUEUE"
+    printf "%-4s %-15s %-13s %-16s %-15s %s\n" "STT" "IP MAY IN" "DAY MANG" "NGUON" "PORTS" "TEN / QUEUE"
     local i=1
     for e in "${entries[@]}"; do
         IFS='|' read -r ip sub src ports label <<< "$e"
-        printf "[%-2d] %-15s %-13s %-9s %-10s %s\n" "$i" "$ip" "$sub" "$src" "$ports" "$label"
+        printf "[%-2d] %-15s %-13s %-16s %-15s %s\n" "$i" "$ip" "$sub" "$src" "${ports:--}" "$label"
         i=$((i + 1))
     done
 
@@ -196,7 +258,7 @@ scan_and_select_printer() {
         sel="1"
     else
         echo ""
-        read_tty "Chọn STT máy in (Enter = chọn [1] nếu chỉ có 1 máy, hoặc nhập IP): " sel
+        read_tty "Chon STT may in (Enter = chon [1] neu chi co 1 may, hoac nhap IP): " sel
         if [[ -z "$sel" && ${#entries[@]} -eq 1 ]]; then
             sel="1"
         fi
@@ -209,7 +271,7 @@ scan_and_select_printer() {
     fi
 
     if ! is_ipv4 "$PRINTER_IP"; then
-        err "IP không hợp lệ: '${PRINTER_IP}'"
+        err "IP khong hop le: '${PRINTER_IP}'"
         exit 1
     fi
 }
@@ -227,7 +289,7 @@ find_suspect_ip_var() {
     local pmac
     pmac=$(ip neigh show "$PRINTER_IP" 2>/dev/null | awk '/lladdr/{for(i=1;i<=NF;i++) if($i=="lladdr"){print $(i+1); exit}}')
 
-    info "Bắt gói trên ${IFACE:-any} (${CAPTURE_SEC}s) để tìm IP nghi phạm gắn với ${PRINTER_IP}..."
+    info "Bat goi tren ${IFACE:-any} (${CAPTURE_SEC}s) de tim IP nghi pham gan voi ${PRINTER_IP}..."
     TMP_PCAP=$(mktemp /tmp/printer-trace.XXXXXX)
 
     local filter="host ${PRINTER_IP}"
@@ -247,8 +309,8 @@ find_suspect_ip_var() {
     fi
 
     if [[ -z "$suspect" && "$NON_INTERACTIVE" -eq 0 ]]; then
-        warn "Chưa bắt được IP tự động từ tcpdump."
-        read_tty "Nhập IP máy trạm nghi phạm cần truy xuất (hoặc Enter để bỏ qua): " suspect
+        warn "Chua bat duoc IP tu dong tu tcpdump."
+        read_tty "Nhap IP may tram nghi pham can truy xuat (hoac Enter de bo qua): " suspect
     fi
 
     if [[ -n "$suspect" ]] && is_ipv4 "$suspect"; then
@@ -259,11 +321,11 @@ find_suspect_ip_var() {
 print_final_report() {
     local sip="$1"
     if [[ -z "$sip" ]]; then
-        warn "Không có IP nghi phạm để truy xuất cuối."
+        warn "Khong co IP nghi pham de truy xuat cuoi."
         return
     fi
 
-    echo -e "\n${BOLD}=== KẾT QUẢ TRUY VẾT MÁY TRẠM NGHI PHẠM (${sip}) ===${NC}"
+    echo -e "\n${BOLD}=== KET QUA TRUY VET MAY TRAM NGHI PHAM (${sip}) ===${NC}"
     echo "$ ip neigh show ${sip}; arp -an | grep ${sip}; ping -c 2 ${sip}"
     ip neigh show "$sip" 2>/dev/null || true
     arp -an 2>/dev/null | grep -F "$sip" || true
@@ -279,6 +341,24 @@ print_final_report() {
     if command -v nc >/dev/null 2>&1; then
         nc -zv -w 2 "$sip" 631 9100 445 3389 2>&1 || true
     fi
+
+    mkdir -p "$REPORT_DIR" 2>/dev/null || true
+    local report_file="${REPORT_DIR}/trace-${PRINTER_IP}-to-${sip}-$(date +%Y%m%d-%H%M%S).log"
+    {
+        echo "Printer IP: ${PRINTER_IP}"
+        echo "Suspect IP: ${sip}"
+        echo "Interface: ${IFACE:-N/A} (Local: ${LOCAL_IP:-N/A})"
+        echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "--- ip neigh ---"
+        ip neigh show "$sip" 2>/dev/null || true
+        echo "--- arp ---"
+        arp -an 2>/dev/null | grep -F "$sip" || true
+        echo "--- nmblookup ---"
+        command -v nmblookup >/dev/null 2>&1 && nmblookup -A "$sip" 2>/dev/null || true
+        echo "--- tcpdump tail ---"
+        [[ -n "${TMP_PCAP:-}" && -f "$TMP_PCAP" ]] && tail -n 80 "$TMP_PCAP"
+    } > "$report_file" 2>/dev/null || true
+    ok "Da luu log: ${report_file}"
 }
 
 scan_and_select_printer
