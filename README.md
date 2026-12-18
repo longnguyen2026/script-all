@@ -22,6 +22,11 @@ curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/swap
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/icon-desktop-kubuntu.sh)
 ````
 
+## Lệnh khôi phục mở cửa sổ thư mục tải file trên Top
+````bash
+bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/open-windows-chrome.sh.sh)
+````
+
 ## Lệnh tăng tốc xoá file trên Kubuntu
 ````bash
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/fix-kubuntu-trash.sh)
