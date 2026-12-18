@@ -345,16 +345,33 @@ find_suspect_ip_var() {
     timeout "$CAPTURE_SEC" tcpdump -l -i "${IFACE:-any}" -nn \
         "${filter} and not (host ${LOCAL_IP:-0.0.0.0} and (port 80 or port 443))" \
         >"$TMP_PCAP" 2>&1 || true
-
+# Vá đoạn này
     local suspect=""
-    suspect=$(grep -E "> ${PRINTER_IP}\.(9100|631|515):" "$TMP_PCAP" 2>/dev/null \
-        | awk '{print $3}' | sed -E 's/\.[0-9]+$//' | sort | uniq -c | sort -nr | awk 'NR==1{print $2}')
-
-    if [[ -z "$suspect" ]]; then
-        suspect=$(grep -E "ARP, Request who-has .* tell ${PRINTER_IP}" "$TMP_PCAP" 2>/dev/null \
-            | sed -E 's/.*who-has ([0-9.]+) tell.*/\1/' | sort | uniq -c | sort -nr | awk 'NR==1{print $2}')
-    fi
-
+        local alert_threshold="${ALERT_PACKETS:-20}"
+        local top_srcs
+        top_srcs=$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}\.[0-9]+ > '"${PRINTER_IP}"'\.(9100|631|515):' "$TMP_PCAP" 2>/dev/null \
+            | awk '{print $1}' | sed -E 's/\.[0-9]+$//' \
+            | grep -v -E "^(0\.0\.0\.0|${LOCAL_IP:-0\.0\.0\.0}|${PRINTER_IP})$" \
+            | sort | uniq -c | sort -nr || true)
+    
+        if [[ -n "$top_srcs" ]]; then
+            echo -e "\n${BOLD}=== THONG KE NGUON GUI TOI ${PRINTER_IP} ===${NC}" >&2
+            echo "$top_srcs" >&2
+            while read -r cnt sip; do
+                if [[ -n "$sip" ]] && (( cnt >= alert_threshold )); then
+                    warn "ALERT: ${sip} gui ${cnt} goi toi cong in cua ${PRINTER_IP} (nguong >= ${alert_threshold})"
+                fi
+            done <<< "$top_srcs"
+            suspect=$(echo "$top_srcs" | awk 'NR==1{print $2}')
+        fi
+    
+        if [[ -z "$suspect" ]]; then
+            suspect=$(grep -E "ARP, Request who-has .* tell ${PRINTER_IP}" "$TMP_PCAP" 2>/dev/null \
+                | sed -E 's/.*who-has ([0-9.]+) tell.*/\1/' \
+                | grep -v -E "^(0\.0\.0\.0|${LOCAL_IP:-0\.0\.0\.0}|${PRINTER_IP})$" \
+                | sort | uniq -c | sort -nr | awk 'NR==1{print $2}')
+        fi
+# Vá từ đây trở lên
     if [[ -z "$suspect" && "$NON_INTERACTIVE" -eq 0 ]]; then
         warn "Chua bat duoc IP tu dong tu tcpdump."
         read_tty "Nhap IP may tram nghi pham can truy xuat (hoac Enter de bo qua): " suspect
