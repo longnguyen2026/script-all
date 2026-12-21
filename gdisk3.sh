@@ -1541,18 +1541,113 @@ html_template = r"""<!DOCTYPE html>
   @media(max-width:760px){.main{padding:12px}.top-bar h2{font-size:16px}}
   @media(max-width:1050px){.app{grid-template-columns:230px minmax(0,1fr)}.bento{grid-template-columns:1fr 1fr;grid-template-areas:"disk ram" "cpu cpu" "issues issues" "charts charts"}.area-disk,.area-issues,.area-charts{grid-column:auto}}
   @media(max-width:760px){.app{display:block}.sidebar{position:relative;max-height:none}.main{padding:12px}.bento{display:flex;flex-direction:column}.top-bar{align-items:flex-start;flex-direction:column}.modal textarea{width:82vw}}
-</style>
+
+  /* SYSDIAG Technical Edition: bespoke instrument-panel visual system */
+  :root{
+    --bg:#080f18; --bg2:#0b1622; --surface:#101e2c; --surface2:#142638;
+    --border:#20384b; --border2:#31536a; --accent:#16b8d4; --accent2:#55e0e9;
+    --text:#e4f1f7; --text2:#9bb5c4; --muted:#668394;
+  }
+  [data-theme="light"]{
+    --bg:#edf4f7; --bg2:#e4eef3; --surface:#fff; --surface2:#f1f7fa;
+    --border:#d4e2e9; --border2:#b9d0dc; --accent:#0786a7; --accent2:#087d98;
+    --text:#142c3b; --text2:#496677; --muted:#718b99;
+  }
+  body{background:
+    linear-gradient(rgba(30,92,119,.055) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(30,92,119,.055) 1px,transparent 1px),
+    radial-gradient(ellipse at 70% 0%,rgba(14,116,144,.13),transparent 42%),var(--bg);
+    background-size:28px 28px,28px 28px,auto,auto}
+  .app{grid-template-columns:252px minmax(0,1fr)}
+  .sidebar{background:linear-gradient(180deg,#0b1926 0%,#0a131e 100%);border-right:1px solid #1b3a4e;padding:19px 15px}
+  [data-theme="light"] .sidebar{background:linear-gradient(180deg,#e7f0f5,#dfeaf0);border-color:var(--border)}
+  .logo{padding:3px 4px 17px;border-bottom:1px solid #234154}
+  .logo-mark{border-radius:9px;background:linear-gradient(145deg,#0d3449,#087f9b);border:1px solid #2c8299;box-shadow:inset 0 0 0 3px rgba(87,220,235,.08),0 0 22px rgba(13,164,194,.18);color:#8af1f2;font-family:var(--mono);font-size:13px;letter-spacing:-1px}
+  .logo-mark span{border:1px solid rgba(138,241,242,.55);padding:4px 3px;border-radius:4px}
+  .logo-txt b{letter-spacing:2px;font-size:14px}
+  .logo-txt span{letter-spacing:1px;font-size:8px;color:#6fa5b8}
+  .tech-nav{display:flex;flex-direction:column;gap:4px;padding:2px 0 12px;border-bottom:1px solid #1d394b}
+  .tech-nav .sb-title{padding:0 9px 5px}
+  .nav-link{display:flex;align-items:center;gap:11px;padding:9px 10px;border:1px solid transparent;border-radius:7px;color:#8da9b9;text-decoration:none;font-size:11px;font-weight:600;transition:.16s}
+  .nav-link:hover,.nav-link.active{color:#c9f6fa;background:linear-gradient(90deg,rgba(10,155,183,.17),rgba(10,155,183,.035));border-color:rgba(49,160,184,.23)}
+  .nav-link.active{box-shadow:inset 2px 0 #26c4d8}
+  .nav-glyph{width:18px;text-align:center;font-family:var(--mono);font-size:16px;color:#38c7d8}
+  .score-card{border-radius:9px;background:linear-gradient(145deg,#102638,#0c1a28);border:1px solid #28516a}
+  [data-theme="light"] .score-card{background:linear-gradient(145deg,#f7fcff,#e8f4f8)}
+  .score-card:before{background:radial-gradient(circle,#11b8d0 0%,transparent 70%);opacity:.10}
+  .score-num{font-family:var(--mono);font-size:39px}
+  .status-row{border-radius:6px;background:rgba(17,38,54,.8);border-color:#203c50}
+  [data-theme="light"] .status-row{background:var(--surface)}
+  .meta-list{border-radius:6px;background:rgba(17,38,54,.8);border-color:#203c50}
+  [data-theme="light"] .meta-list{background:var(--surface)}
+  .act-btn{border-radius:6px}
+  .act-btn.primary{background:#087f9b;border-color:#159db7;color:#e8fdff}
+  .act-btn.primary:hover{background:#0b9bb5}
+  .main{padding:22px 26px;gap:15px}
+  .top-bar{padding:0 0 13px;border-bottom:1px solid var(--border)}
+  .page-heading .eyebrow,.eyebrow{font:700 8px var(--mono);letter-spacing:1.7px;color:#42b9cb}
+  .page-heading h2{font-size:19px;letter-spacing:-.5px;margin-top:4px}
+  .top-bar .host-pill{border-radius:5px;background:var(--surface);border-color:var(--border2);font-size:9px}
+  .theme-toggle{border-radius:5px;background:var(--surface);font-size:10px}
+  .system-map{position:relative;overflow:hidden;padding:15px 17px 17px;border:1px solid #285067;border-radius:10px;background:linear-gradient(110deg,rgba(12,36,52,.98),rgba(11,25,38,.97));box-shadow:0 12px 30px rgba(0,0,0,.14)}
+  [data-theme="light"] .system-map{background:linear-gradient(110deg,#f8fdff,#e8f3f7);border-color:var(--border2)}
+  .system-map:after{content:"";position:absolute;right:-45px;top:-80px;width:250px;height:250px;border:1px solid rgba(53,190,210,.13);border-radius:50%;box-shadow:0 0 0 22px rgba(53,190,210,.025),0 0 0 48px rgba(53,190,210,.02);pointer-events:none}
+  .map-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+  .map-heading h3{font-size:13px;margin-top:3px;letter-spacing:.2px}
+  .scan-stamp{font:700 8px var(--mono);letter-spacing:.7px;color:#69c8d4;text-align:right}
+  .scan-stamp i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#20c997;margin-right:6px;box-shadow:0 0 8px #20c997}
+  .scan-stamp b{display:block;color:var(--muted);font-weight:500;margin-top:3px}
+  .hardware-flow{display:grid;grid-template-columns:1.25fr 22px repeat(3,1fr) 1.2fr;gap:8px;align-items:center;position:relative;z-index:1}
+  .flow-node{min-width:0;display:flex;align-items:center;gap:9px;padding:10px 9px;border:1px solid #29485d;border-radius:7px;background:rgba(17,43,60,.78)}
+  [data-theme="light"] .flow-node{background:rgba(255,255,255,.78);border-color:var(--border2)}
+  .node-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border:1px solid rgba(50,190,210,.3);border-radius:6px;color:#53d2df;font-size:16px;background:rgba(15,150,174,.09)}
+  .flow-node small{display:block;color:#7299ab;font:700 7px var(--mono);letter-spacing:1px}
+  .flow-node b{display:block;font:700 11px var(--mono);color:var(--text);margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .flow-node em{display:block;font-style:normal;color:var(--text2);font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .flow-connector{height:1px;background:linear-gradient(90deg,#26788d,#3bc7d7);position:relative}
+  .flow-connector i{position:absolute;right:0;top:-3px;width:6px;height:6px;border-radius:50%;background:#55dce5;box-shadow:0 0 8px #55dce5}
+  .score-node{border-color:rgba(29,190,164,.4);background:rgba(12,80,76,.2)}
+  .node-score{font:800 23px var(--mono);color:#50d9bd;letter-spacing:-1px}
+  .score-node b{font-size:8px;letter-spacing:.2px}
+  .bento{gap:12px;grid-template-columns:1.2fr 1fr 1fr;grid-template-areas:"disk ram cpu" "issues issues charts"}
+  .panel{border-radius:9px;background:linear-gradient(155deg,var(--surface),var(--bg2));border-color:#203d51;box-shadow:0 8px 22px rgba(0,0,0,.10)}
+  [data-theme="light"] .panel{border-color:var(--border);box-shadow:0 6px 18px rgba(24,61,80,.06)}
+  .panel-head{padding:12px 14px;border-bottom:1px solid #203d51;background:rgba(18,47,65,.36)}
+  [data-theme="light"] .panel-head{background:var(--surface2);border-color:var(--border)}
+  .panel-head h3{font-size:11px;letter-spacing:.35px}
+  .panel-head .ico{border-radius:5px;border:1px solid var(--border2);color:#55cddd;background:rgba(15,110,132,.12)}
+  .panel-body{padding:13px 14px}
+  .disk-block{border-radius:7px;border-color:#27465a}
+  .kv>div{border-radius:5px}
+  .tabs{border-bottom:1px solid var(--border);background:rgba(10,27,40,.5)}
+  .tab{border-radius:4px 4px 0 0;letter-spacing:.3px}
+  .tab.active{box-shadow:inset 0 -2px #28bfd1}
+  .modal{border-radius:9px}
+  .toast{border-radius:5px}
+  @media(max-width:1100px){.app{grid-template-columns:220px minmax(0,1fr)}.hardware-flow{grid-template-columns:repeat(3,minmax(0,1fr))}.flow-connector{display:none}.host-node{grid-column:span 1}}
+  @media(max-width:760px){.app{display:block}.sidebar{position:relative;max-height:none}.main{padding:14px}.hardware-flow{grid-template-columns:1fr 1fr}.host-node,.score-node{grid-column:span 2}.map-heading{align-items:flex-start;flex-direction:column}.scan-stamp{text-align:left}}
+\n</style>
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="logo">
-      <div class="logo-mark">⚡</div>
+      <div class="logo-mark"><span>SD</span></div>
       <div class="logo-txt">
         <b>SYSDIAG</b>
-        <span>v3.0 · DARK PRO EDITION</span>
+        <span>DIAGNOSTIC SUITE · 3.0</span>
       </div>
     </div>
+
+    <nav class="tech-nav" aria-label="Điều hướng chẩn đoán">
+      <div class="sb-title">Điều hướng</div>
+      <a class="nav-link active" href="#overview"><span class="nav-glyph">⌂</span>Tổng quan</a>
+      <a class="nav-link" href="#disk-panel"><span class="nav-glyph">▤</span>Ổ đĩa & S.M.A.R.T</a>
+      <a class="nav-link" href="#ram-panel"><span class="nav-glyph">▥</span>Bộ nhớ RAM</a>
+      <a class="nav-link" href="#cpu-panel"><span class="nav-glyph">▦</span>Bộ xử lý CPU</a>
+      <a class="nav-link" href="#issues-panel"><span class="nav-glyph">⌁</span>Kết quả chẩn đoán</a>
+      <a class="nav-link" href="#details-panel"><span class="nav-glyph">≡</span>Nhật ký & cảm biến</a>
+    </nav>
 
     <div class="sb-section">
       <div class="score-card">
@@ -1599,12 +1694,27 @@ html_template = r"""<!DOCTYPE html>
 
   <main class="main">
     <div class="top-bar">
-      <h2>System Health Dashboard</h2>
+      <div class="page-heading"><div class="eyebrow">LINUX HARDWARE ANALYSIS / REPORT</div><h2>Trung tâm chẩn đoán hệ thống</h2></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="host-pill"><span class="live"></span>__OS__ · __HOST__</div><button class="theme-toggle" id="themeToggle" type="button">☀ / ☾ Giao diện</button></div>
     </div>
 
+    <section class="system-map" aria-label="Sơ đồ trạng thái hệ thống">
+      <div class="map-heading">
+        <div><span class="eyebrow">SYSTEM OVERVIEW</span><h3>Bản đồ phần cứng</h3></div>
+        <div class="scan-stamp"><i></i> PHÂN TÍCH HOÀN TẤT <b>__NOW__</b></div>
+      </div>
+      <div class="hardware-flow">
+        <div class="flow-node host-node"><span class="node-icon">▣</span><div><small>THIẾT BỊ</small><b>__HOST__</b><em>__OS__</em></div></div>
+        <div class="flow-connector"><i></i></div>
+        <div class="flow-node"><span class="node-icon">▦</span><div><small>PROCESSOR</small><b>CPU</b><em>__CPU_VERDICT__</em></div></div>
+        <div class="flow-node"><span class="node-icon">▥</span><div><small>MEMORY</small><b>RAM</b><em>__RAM_VERDICT__</em></div></div>
+        <div class="flow-node"><span class="node-icon">▤</span><div><small>STORAGE</small><b>DISK</b><em>__DISK_LABEL__</em></div></div>
+        <div class="flow-node score-node"><span class="node-score">__SCORE__</span><div><small>HEALTH INDEX</small><b>ĐIỂM SỨC KHỎE</b><em>/ 100</em></div></div>
+      </div>
+    </section>
+
     <div class="bento">
-      <div class="panel area-disk">
+      <div class="panel area-disk" id="disk-panel">
         <div class="panel-head">
           <h3><span class="ico">💾</span>Ổ cứng & S.M.A.R.T</h3>
           <span class="st __DISK_CLS__">__DISK_LABEL__</span>
@@ -1612,7 +1722,7 @@ html_template = r"""<!DOCTYPE html>
         <div class="panel-body">__DISK_BODY__</div>
       </div>
 
-      <div class="panel area-ram">
+      <div class="panel area-ram" id="ram-panel">
         <div class="panel-head">
           <h3><span class="ico">🧠</span>RAM & Swap</h3>
           <span class="st __RAM_CLS__">__RAM_VERDICT__</span>
@@ -1632,7 +1742,7 @@ html_template = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <div class="panel area-cpu">
+      <div class="panel area-cpu" id="cpu-panel">
         <div class="panel-head">
           <h3><span class="ico">🔥</span>CPU & Nhiệt độ</h3>
           <span class="st __CPU_CLS__">__CPU_VERDICT__</span>
@@ -1650,14 +1760,14 @@ html_template = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <div class="panel area-issues">
+      <div class="panel area-issues" id="issues-panel">
         <div class="panel-head">
           <h3><span class="ico">🚨</span>Chẩn đoán (__ISSUE_COUNT__ mục)</h3>
         </div>
         <div class="panel-body">__ISSUE_CARDS__</div>
       </div>
 
-      <div class="panel area-charts">
+      <div class="panel area-charts" id="details-panel">
         <div class="tabs">
           <button class="tab active" data-tab="errs">Lỗi</button>
           <button class="tab" data-tab="logs">Log</button>
@@ -1694,7 +1804,7 @@ html_template = r"""<!DOCTYPE html>
     </div>
   </main>
 </div>
-<div style="padding:8px 18px;color:var(--muted);font-size:10px;background:var(--bg2);border-top:1px solid var(--border)">SYSDIAG 3.0 · Kết quả là chẩn đoán dựa trên dữ liệu quan sát được; mục “cần xác minh” không đồng nghĩa linh kiện đã hỏng. SMART PASSED không bảo đảm ổ đĩa tuyệt đối an toàn.</div>
+<div style="padding:8px 18px;color:var(--muted);font-size:10px;background:var(--bg2);border-top:1px solid var(--border)">SYSDIAG 3.0 TECHNICAL EDITION · Kết quả là chẩn đoán dựa trên dữ liệu quan sát được; mục “cần xác minh” không đồng nghĩa linh kiện đã hỏng. SMART PASSED không bảo đảm ổ đĩa tuyệt đối an toàn.</div>
 
 <div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeReport()">
   <div class="modal">
@@ -1734,6 +1844,10 @@ function rescan(){
 }
 document.querySelectorAll('.cmd button').forEach(b=>b.addEventListener('click',()=>{
   navigator.clipboard.writeText(b.getAttribute('data-cmd')).then(()=>toast('Đã chép lệnh!'))
+}));
+document.querySelectorAll('.nav-link').forEach(a=>a.addEventListener('click',()=>{
+  document.querySelectorAll('.nav-link').forEach(x=>x.classList.remove('active'));
+  a.classList.add('active');
 }));
 document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
   const k=t.getAttribute('data-tab');
