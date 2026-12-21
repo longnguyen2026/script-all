@@ -28,9 +28,9 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
-# Cấp quyền sudo một lần (tương thích cả chạy file trực tiếp lẫn bash <(curl ...))
+# Cấp quyền sudo một lần (chạy tốt cả file cục bộ lẫn bash <(curl ...))
 if [ "$EUID" -ne 0 ]; then
-    echo -e "${YELLOW}[!] Cần quyền sudo để đọc S.M.A.R.T ổ cứng, thông tin RAM (dmidecode) và log hệ thống...${NC}"
+    echo -e "${YELLOW}[!] Cần quyền sudo để đọc S.M.A.R.T, RAM (dmidecode) và log hệ thống...${NC}"
     sudo -v
 fi
 
@@ -42,17 +42,15 @@ cleanup() {
 trap cleanup EXIT
 
 echo -e "${CYAN}================================================================${NC}"
-echo -e "${CYAN}   SYSDIAG 3D - KIỂM TRA Ổ CỨNG, CPU, RAM & LỖI TREO MÁY        ${NC}"
+echo -e "${CYAN}   SYSDIAG 2D - Ổ CỨNG, RAM/CPU QUÁ TẢI & LỖI TREO/ĐỨNG MÁY    ${NC}"
 echo -e "${CYAN}================================================================${NC}"
 
-# Kiểm tra & tự cài smartmontools nếu thiếu
 if ! command -v smartctl >/dev/null 2>&1; then
     echo -e "${YELLOW} -> Chưa có smartmontools, đang cài đặt...${NC}"
     DEBIAN_FRONTEND=noninteractive $SUDO apt-get update -qq
     DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq smartmontools
 fi
 
-# Thu thập thông tin hệ thống cơ bản
 HOSTNAME_VAL="$(hostname 2>/dev/null || echo 'unknown')"
 KERNEL_VAL="$(uname -r 2>/dev/null || echo 'unknown')"
 ARCH_VAL="$(uname -m 2>/dev/null || echo 'unknown')"
@@ -67,16 +65,17 @@ printf '%s\n' "$UPTIME_VAL" > "$WORK_DIR/uptime.txt"
 
 echo -e "Máy: ${GREEN}${HOSTNAME_VAL}${NC} | OS: ${OS_VAL} | Kernel: ${KERNEL_VAL}"
 
-# 1. Ổ CỨNG, S.M.A.R.T & PHÂN VÙNG
-echo -e "${CYAN}[1/5] Đang quét ổ cứng, S.M.A.R.T & dung lượng phân vùng...${NC}"
-lsblk -d -J -o NAME,TYPE,SIZE,MODEL,ROTA,TRAN,SERIAL > "$WORK_DIR/lsblk.json" 2>/dev/null || echo '{"blockdevices":[]}' > "$WORK_DIR/lsblk.json"
-df -B1 -P -T > "$WORK_DIR/df.txt" 2>/dev/null || true
+# 1. Ổ CỨNG, S.M.A.R.T, SELFTEST & PHÂN VÙNG
+echo -e "${CYAN}[1/5] Đang quét ổ cứng, S.M.A.R.T & phân vùng...${NC}"
+LC_ALL=C lsblk -d -J -o NAME,TYPE,SIZE,MODEL,ROTA,TRAN,SERIAL > "$WORK_DIR/lsblk.json" 2>/dev/null || echo '{"blockdevices":[]}' > "$WORK_DIR/lsblk.json"
+LC_ALL=C df -B1 -P -T > "$WORK_DIR/df.txt" 2>/dev/null || true
 
 mkdir -p "$WORK_DIR/smart"
 DISK_NAMES=$(python3 - "$WORK_DIR/lsblk.json" <<'PY'
 import json, re, sys
 try:
-    data = json.load(open(sys.argv[1], encoding="utf-8", errors="replace"))
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        data = json.load(f)
     for d in data.get("blockdevices", []):
         name = str(d.get("name", ""))
         if d.get("type") == "disk" and not re.match(r"^(zram|loop|ram|sr)", name):
@@ -89,49 +88,66 @@ PY
 for d in $DISK_NAMES; do
     DEV="/dev/$d"
     echo " -> Đọc S.M.A.R.T: $DEV"
-    I_OUT=$($SUDO smartctl -i "$DEV" 2>&1 || true)
-    H_OUT=$($SUDO smartctl -H "$DEV" 2>&1 || true)
-    A_OUT=$($SUDO smartctl -A "$DEV" 2>&1 || true)
-    # Fallback -d sat nếu ổ SATA qua hộp USB/controller cần chuyển lệnh SAT
+    SMART_MODE=()
+    I_OUT=$(LC_ALL=C $SUDO smartctl -i "$DEV" 2>&1 || true)
+    H_OUT=$(LC_ALL=C $SUDO smartctl -H "$DEV" 2>&1 || true)
+    A_OUT=$(LC_ALL=C $SUDO smartctl -A "$DEV" 2>&1 || true)
     if ! printf '%s' "$H_OUT" | grep -qiE "overall-health|SMART Health Status"; then
-        I_SAT=$($SUDO smartctl -d sat -i "$DEV" 2>&1 || true)
-        H_SAT=$($SUDO smartctl -d sat -H "$DEV" 2>&1 || true)
-        A_SAT=$($SUDO smartctl -d sat -A "$DEV" 2>&1 || true)
+        I_SAT=$(LC_ALL=C $SUDO smartctl -d sat -i "$DEV" 2>&1 || true)
+        H_SAT=$(LC_ALL=C $SUDO smartctl -d sat -H "$DEV" 2>&1 || true)
+        A_SAT=$(LC_ALL=C $SUDO smartctl -d sat -A "$DEV" 2>&1 || true)
         if printf '%s' "$H_SAT" | grep -qiE "overall-health|SMART Health Status"; then
+            SMART_MODE=(-d sat)
             I_OUT="$I_SAT"
             H_OUT="$H_SAT"
             A_OUT="$A_SAT"
         fi
     fi
+    T_OUT=$(LC_ALL=C $SUDO smartctl "${SMART_MODE[@]}" -l selftest "$DEV" 2>&1 || true)
     printf '%s\n' "$I_OUT" > "$WORK_DIR/smart/${d}.info"
     printf '%s\n' "$H_OUT" > "$WORK_DIR/smart/${d}.health"
     printf '%s\n' "$A_OUT" > "$WORK_DIR/smart/${d}.attr"
+    printf '%s\n' "$T_OUT" > "$WORK_DIR/smart/${d}.selftest"
 done
 
-# 2. CPU (thông số, tần số, mức tải tức thời, top tiến trình)
-echo -e "${CYAN}[2/5] Đang đo thông số & mức tải CPU...${NC}"
+# 2. CPU, THROTTLE & ÁP LỰC (PSI)
+echo -e "${CYAN}[2/5] Đang đo CPU, iowait, hạ xung nhiệt & PSI...${NC}"
 LC_ALL=C lscpu > "$WORK_DIR/lscpu.txt" 2>/dev/null || true
 cat /proc/loadavg > "$WORK_DIR/loadavg.txt" 2>/dev/null || true
 cat /proc/cpuinfo > "$WORK_DIR/cpuinfo.txt" 2>/dev/null || true
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor > "$WORK_DIR/cpu_gov.txt" 2>/dev/null || true
 cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq > "$WORK_DIR/cpu_curfreq.txt" 2>/dev/null || true
 
+: > "$WORK_DIR/throttle.txt"
+for tf in /sys/devices/system/cpu/cpu*/thermal_throttle/*_throttle_count; do
+    [ -r "$tf" ] || continue
+    printf '%s|%s\n' "$(basename "$tf")" "$(cat "$tf" 2>/dev/null || echo 0)" >> "$WORK_DIR/throttle.txt"
+done
+
+for pr in cpu memory io; do
+    if [ -r "/proc/pressure/$pr" ]; then
+        cat "/proc/pressure/$pr" > "$WORK_DIR/psi_${pr}.txt" 2>/dev/null || true
+    else
+        : > "$WORK_DIR/psi_${pr}.txt"
+    fi
+done
+
 grep -m1 '^cpu ' /proc/stat > "$WORK_DIR/cpu_stat1.txt" 2>/dev/null || true
-sleep 0.45
+sleep 0.5
 grep -m1 '^cpu ' /proc/stat > "$WORK_DIR/cpu_stat2.txt" 2>/dev/null || true
 
-ps -eo %cpu,%mem,rss,comm --sort=-%cpu --no-headers | head -n 6 > "$WORK_DIR/top_cpu.txt" 2>/dev/null || true
+{ ps -eo %cpu,%mem,rss,comm --sort=-%cpu --no-headers 2>/dev/null || true; } | head -n 8 > "$WORK_DIR/top_cpu.txt" || true
 
-# 3. RAM & SWAP (meminfo, dmidecode, swapon, top tiến trình)
-echo -e "${CYAN}[3/5] Đang đọc thông tin RAM, thanh nhớ & Swap...${NC}"
+# 3. RAM & SWAP
+echo -e "${CYAN}[3/5] Đang đọc RAM, khe nhớ, Swap & tiến trình...${NC}"
 cat /proc/meminfo > "$WORK_DIR/meminfo.txt" 2>/dev/null || true
-swapon --show=NAME,TYPE,SIZE,USED --noheadings --bytes > "$WORK_DIR/swapon.txt" 2>/dev/null || true
+LC_ALL=C swapon --show=NAME,TYPE,SIZE,USED --noheadings --bytes > "$WORK_DIR/swapon.txt" 2>/dev/null || true
 if command -v dmidecode >/dev/null 2>&1; then
-    $SUDO dmidecode -t memory > "$WORK_DIR/dmidecode.txt" 2>/dev/null || true
+    LC_ALL=C $SUDO dmidecode -t memory > "$WORK_DIR/dmidecode.txt" 2>/dev/null || true
 else
     : > "$WORK_DIR/dmidecode.txt"
 fi
-ps -eo %mem,rss,%cpu,comm --sort=-rss --no-headers | head -n 6 > "$WORK_DIR/top_ram.txt" 2>/dev/null || true
+{ ps -eo %mem,rss,%cpu,comm --sort=-rss --no-headers 2>/dev/null || true; } | head -n 8 > "$WORK_DIR/top_ram.txt" || true
 
 if systemctl is-active --quiet earlyoom 2>/dev/null; then
     echo "active" > "$WORK_DIR/earlyoom.txt"
@@ -140,10 +156,10 @@ else
 fi
 [ -d /var/log/journal ] && echo "yes" > "$WORK_DIR/journal_persist.txt" || echo "no" > "$WORK_DIR/journal_persist.txt"
 [ -e /opt/kingsoft/wps-office/office6/wpscloudsvr ] && echo "yes" > "$WORK_DIR/wps_bin.txt" || echo "no" > "$WORK_DIR/wps_bin.txt"
-systemctl --failed --no-legend --plain > "$WORK_DIR/failed_units.txt" 2>/dev/null || true
+LC_ALL=C systemctl --failed --no-legend --plain > "$WORK_DIR/failed_units.txt" 2>/dev/null || true
 
 # 4. CẢM BIẾN NHIỆT ĐỘ
-echo -e "${CYAN}[4/5] Đang đọc cảm biến nhiệt độ hệ thống...${NC}"
+echo -e "${CYAN}[4/5] Đang đọc cảm biến nhiệt độ...${NC}"
 : > "$WORK_DIR/temps.txt"
 for z in /sys/class/thermal/thermal_zone*; do
     [ -r "$z/temp" ] || continue
@@ -163,26 +179,28 @@ for h in /sys/class/hwmon/hwmon*; do
     done
 done
 
-# 5. PHÂN TÍCH NHẬT KÝ (-b -1 & -b 0)
-echo -e "${CYAN}[5/5] Đang phân tích nhật ký treo máy & lỗi hệ thống...${NC}"
-if $SUDO journalctl -b -1 -n 1 --no-pager >/dev/null 2>&1; then
+# 5. PHÂN TÍCH NHẬT KÝ (-b -1, -b 0, kernel -k)
+echo -e "${CYAN}[5/5] Đang phân tích lỗi động & nhật ký treo/đứng máy...${NC}"
+if LC_ALL=C $SUDO journalctl -b -1 -n 1 --no-pager >/dev/null 2>&1; then
     echo "yes" > "$WORK_DIR/has_prev.txt"
-    $SUDO journalctl -b -1 --no-pager -n 25000 > "$WORK_DIR/prev_all.log" 2>/dev/null || true
-    $SUDO journalctl -b -1 --no-pager -p 0..3 -n 5000 > "$WORK_DIR/prev_err.log" 2>/dev/null || true
+    LC_ALL=C $SUDO journalctl -b -1 --no-pager -o short-iso -n 25000 > "$WORK_DIR/prev_all.log" 2>/dev/null || true
+    LC_ALL=C $SUDO journalctl -b -1 --no-pager -o short-iso -p 0..3 -n 5000 > "$WORK_DIR/prev_err.log" 2>/dev/null || true
 else
     echo "no" > "$WORK_DIR/has_prev.txt"
     : > "$WORK_DIR/prev_all.log"
     : > "$WORK_DIR/prev_err.log"
 fi
-$SUDO journalctl -b 0 --no-pager -p 0..3 -n 3000 > "$WORK_DIR/curr_err.log" 2>/dev/null || true
-$SUDO journalctl -b 0 --no-pager -n 12000 > "$WORK_DIR/curr_all.log" 2>/dev/null || true
+LC_ALL=C $SUDO journalctl -b 0 --no-pager -o short-iso -n 15000 > "$WORK_DIR/curr_all.log" 2>/dev/null || true
+LC_ALL=C $SUDO journalctl -k -b 0 --no-pager -o short-iso -p 0..4 -n 2000 > "$WORK_DIR/curr_kern.log" 2>/dev/null || true
+LC_ALL=C $SUDO journalctl -b 0 --no-pager -o short-iso -p 0..3 -n 4000 > "$WORK_DIR/curr_err.log" 2>/dev/null || true
 
-# Phân tích toàn bộ dữ liệu + in Terminal + xuất HTML 3D offline
+# Phân tích dữ liệu + in Terminal + tạo HTML 2D gọn gàng
 WORK_DIR="$WORK_DIR" REPORT_FILE="$REPORT_FILE" python3 - <<'PYEOF'
 import collections
 import datetime
 import html
 import json
+import math
 import os
 import pathlib
 import re
@@ -207,29 +225,80 @@ def first_int(text, default=0):
     except ValueError:
         return default
 
-def fmt_num(n):
-    return f"{int(n):,}"
-
 def fmt_bytes(b):
     if b <= 0:
         return "0 B"
+    val = float(b)
     for unit in ("B", "KB", "MB", "GB", "TB"):
-        if b < 1024 or unit == "TB":
-            return f"{b:.1f} {unit}" if unit in ("GB", "TB") else f"{b:.0f} {unit}"
-        b /= 1024.0
+        if val < 1024 or unit == "TB":
+            return f"{val:.1f} {unit}" if unit in ("GB", "TB") else f"{val:.0f} {unit}"
+        val /= 1024.0
+    return f"{val:.1f} TB"
 
 def fmt_hours(h):
     if h is None:
         return "N/A"
     days = h // 24
-    if days >= 1:
-        return f"{h:,} giờ (~{days:,} ngày)"
-    return f"{h:,} giờ"
+    return f"{h:,}h (~{days:,} ngày)" if days >= 1 else f"{h:,}h"
 
 def fmt_pct(v):
     if 0 < v < 1:
         return f"{v:.2f}%"
     return f"{v:.1f}%"
+
+def parse_psi(path):
+    txt = read_txt(path)
+    out = {"some10": 0.0, "some60": 0.0, "some300": 0.0, "full10": 0.0, "ok": False}
+    if not txt:
+        return out
+    ms = re.search(r"some\s+avg10=([0-9.]+)\s+avg60=([0-9.]+)\s+avg300=([0-9.]+)", txt)
+    if ms:
+        out["some10"] = float(ms.group(1))
+        out["some60"] = float(ms.group(2))
+        out["some300"] = float(ms.group(3))
+        out["ok"] = True
+    mf = re.search(r"full\s+avg10=([0-9.]+)", txt)
+    if mf:
+        out["full10"] = float(mf.group(1))
+    return out
+
+def svg_ring(pct, color, label_top, label_sub="", size=68, stroke=7):
+    pct_c = max(0.0, min(100.0, float(pct)))
+    r = (size - stroke) / 2.0
+    circ = 2.0 * math.pi * r
+    dash = circ * (pct_c / 100.0)
+    cx = size / 2.0
+    ty = cx + (1 if not label_sub else -4)
+    sub_svg = ""
+    if label_sub:
+        sub_svg = (
+            f'<text x="{cx:.1f}" y="{cx + 10.5:.1f}" text-anchor="middle" '
+            f'fill="#94a3b8" font-size="8.8" font-weight="600">{html.escape(label_sub)}</text>'
+        )
+    fsize = 13.5 if size >= 64 else 11.5
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" class="ring-svg">'
+        f'<circle cx="{cx:.1f}" cy="{cx:.1f}" r="{r:.2f}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="{stroke}"/>'
+        f'<circle cx="{cx:.1f}" cy="{cx:.1f}" r="{r:.2f}" fill="none" stroke="{color}" stroke-width="{stroke}" '
+        f'stroke-linecap="round" stroke-dasharray="{dash:.2f} {circ:.2f}" transform="rotate(-90 {cx:.1f} {cx:.1f})"/>'
+        f'<text x="{cx:.1f}" y="{ty:.1f}" text-anchor="middle" dominant-baseline="middle" fill="#f1f5f9" '
+        f'font-size="{fsize}" font-weight="800">{html.escape(label_top)}</text>'
+        f'{sub_svg}</svg>'
+    )
+
+def badge_cls(status):
+    if status == "ok":
+        return "ok"
+    if status == "warn":
+        return "warn"
+    return "crit"
+
+def color_for(status):
+    if status == "ok":
+        return "#22c55e"
+    if status == "warn":
+        return "#eab308"
+    return "#ef4444"
 
 hostname = read_txt(wd / "hostname.txt", "unknown")
 kernel = read_txt(wd / "kernel.txt", "unknown")
@@ -244,7 +313,7 @@ failed_raw = [ln.strip() for ln in read_txt(wd / "failed_units.txt").splitlines(
 failed_names = [re.sub(r"^[●*]\s*", "", ln).split()[0] for ln in failed_raw if ln.split()]
 now_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-# ----------------- 1. THU THẬP CẢM BIẾN NHIỆT ĐỘ -----------------
+# ----------------- 1. CẢM BIẾN NHIỆT ĐỘ -----------------
 raw_temps = []
 cpu_temp = None
 cpu_temp_src = ""
@@ -276,8 +345,9 @@ if cpu_temp is None:
             if cpu_temp is None or t["temp"] > cpu_temp:
                 cpu_temp = t["temp"]
                 cpu_temp_src = t["label"]
+cpu_temp_disp = f"{cpu_temp:.0f}°C" if cpu_temp is not None else "N/A"
 
-# ----------------- 2. THU THẬP THÔNG TIN Ổ CỨNG & PHÂN VÙNG -----------------
+# ----------------- 2. Ổ CỨNG & PHÂN VÙNG -----------------
 partitions = []
 part_by_disk = collections.defaultdict(list)
 skip_fs = {
@@ -309,7 +379,7 @@ for ln in df_lines[1:]:
     rec = {
         "fs": fs, "disk": disk_key, "fstype": fstype,
         "total_b": tot_b, "used_b": used_b, "avail_b": avail_b,
-        "used_pct": used_pct, "mount": mount
+        "used_pct": used_pct, "mount": mount,
     }
     partitions.append(rec)
     if disk_key:
@@ -329,7 +399,7 @@ for b in lsblk_data.get("blockdevices", []):
     size = str(b.get("size") or "N/A").strip()
     model = str(b.get("model") or "Không rõ model").strip()
     tran = str(b.get("tran") or "").upper()
-    rota = bool(b.get("rota"))
+    rota = str(b.get("rota", "")).lower() in ("true", "1")
     serial = str(b.get("serial") or "").strip()
     is_nvme = name.startswith("nvme")
     disk_kind = "NVMe" if is_nvme else ("HDD" if rota else "SSD")
@@ -339,6 +409,7 @@ for b in lsblk_data.get("blockdevices", []):
     i_txt = read_txt(wd / "smart" / f"{name}.info")
     h_txt = read_txt(wd / "smart" / f"{name}.health")
     a_txt = read_txt(wd / "smart" / f"{name}.attr")
+    st_txt = read_txt(wd / "smart" / f"{name}.selftest")
 
     def grab_info(pat):
         m = re.search(pat, i_txt, re.I)
@@ -348,10 +419,16 @@ for b in lsblk_data.get("blockdevices", []):
     if not serial:
         serial = grab_info(r"Serial Number:\s*([^\r\n]+)")
     iface = grab_info(r"SATA Version is:\s*([^\r\n]+)")
-    form_factor = grab_info(r"Form Factor:\s*([^\r\n]+)")
-    rot_rate = grab_info(r"Rotation Rate:\s*([^\r\n]+)")
     if iface:
         iface = re.sub(r"\s*\(current:\s*", " → ", iface).rstrip(")")
+
+    # Đọc self-test gần nhất nếu có
+    selftest_str = "Chưa ghi nhận"
+    m_st = re.search(r"(?m)^#\s*1\s+(.+?)\s{2,}(.+?)\s{2,}(\d+%)\s+(\d+)", st_txt)
+    if m_st:
+        selftest_str = f"{m_st.group(1).strip()}: {m_st.group(2).strip()} ({m_st.group(4)}h)"
+    elif "no self-tests" in st_txt.lower():
+        selftest_str = "Chưa chạy self-test"
 
     m_h = re.search(r"(?:overall-health[^:]*|SMART Health Status)\s*:\s*([^\r\n]+)", h_txt, re.I)
     health_raw = m_h.group(1).strip() if m_h else "Không đọc được"
@@ -368,18 +445,19 @@ for b in lsblk_data.get("blockdevices", []):
 
     d_info = {
         "dev": dev, "name": name, "model": model, "size": size, "kind": disk_kind,
-        "is_nvme": is_nvme, "serial": serial or "N/A", "firmware": fw or "N/A",
+        "is_nvme": is_nvme, "is_hdd": rota and not is_nvme,
+        "serial": serial or "N/A", "firmware": fw or "N/A",
         "iface": iface or ("PCIe NVMe" if is_nvme else (tran or "N/A")),
-        "form_factor": form_factor or "N/A", "rot_rate": rot_rate or ("SSD" if not rota else "HDD"),
         "health_label": health_label, "health_status": health_status,
+        "selftest": selftest_str,
         "bad_total": 0, "realloc": 0, "pending": 0, "uncorr": 0,
         "reported_uncorr": 0, "crc": 0,
         "spare": None, "spare_thresh": 10, "used": None, "life_left": None,
         "err_log": 0, "unsafe_shutdowns": 0,
         "temp": None, "poh": None, "cycles": None,
         "written_str": "", "read_str": "",
-        "disk_score": 100,
-        "parts": part_by_disk.get(name, []),
+        "disk_score": 100, "disk_status": "ok",
+        "parts": sorted(part_by_disk.get(name, []), key=lambda x: 0 if x["mount"] == "/" else (1 if x["mount"] == "/home" else 2)),
     }
 
     if is_nvme:
@@ -407,7 +485,7 @@ for b in lsblk_data.get("blockdevices", []):
         m = re.search(r"Data Units Read\s*:[^\[]+\[([^\]]+)\]", a_txt, re.I)
         if m:
             d_info["read_str"] = m.group(1).strip()
-        m = re.search(r"Temperature\s*:\s*([0-9]+)\s*Celsius", a_txt, re.I)
+        m = re.search(r"(?m)^Temperature\s*:\s*([0-9]+)\s*Celsius", a_txt, re.I)
         if m:
             tv = int(m.group(1))
             if 0 < tv < 120:
@@ -421,8 +499,7 @@ for b in lsblk_data.get("blockdevices", []):
             aname = parts[1]
             al = aname.lower()
             val_col = parts[3]
-            raw_str = " ".join(parts[9:])
-            raw_num = first_int(raw_str)
+            raw_num = first_int(" ".join(parts[9:]))
             if aid == 5 or aname == "Reallocated_Sector_Ct":
                 d_info["realloc"] = raw_num
             elif aid == 197 or aname == "Current_Pending_Sector":
@@ -481,10 +558,13 @@ for b in lsblk_data.get("blockdevices", []):
 
     if d_info["temp"] is not None:
         raw_temps.append({"kind": "disk", "label": f"Disk {name} ({model[:18]})", "temp": float(d_info["temp"])})
-
     disks.append(d_info)
 
-# ----------------- 3. THU THẬP THÔNG TIN CPU -----------------
+# ----------------- 3. CPU, THROTTLE & PSI -----------------
+psi_cpu = parse_psi(wd / "psi_cpu.txt")
+psi_mem = parse_psi(wd / "psi_memory.txt")
+psi_io = parse_psi(wd / "psi_io.txt")
+
 lscpu_map = {}
 for ln in read_txt(wd / "lscpu.txt").splitlines():
     if ":" in ln:
@@ -501,43 +581,64 @@ cores_per_socket = first_int(lscpu_map.get("core(s) per socket"), 0)
 threads_per_core = first_int(lscpu_map.get("thread(s) per core"), 1) or 1
 logical_cpus = first_int(lscpu_map.get("cpu(s)"), os.cpu_count() or 1) or 1
 physical_cores = cores_per_socket * sockets if cores_per_socket else max(1, logical_cpus // threads_per_core)
-l3_cache = lscpu_map.get("l3 cache", "N/A")
+l3_cache = re.sub(r"\s*\(\d+\s+instances?\)", "", lscpu_map.get("l3 cache", "N/A"))
 cpu_gov = read_txt(wd / "cpu_gov.txt", "N/A")
 
 max_mhz = 0.0
 m_max = re.search(r"([0-9]+(?:\.[0-9]+)?)", lscpu_map.get("cpu max mhz", ""))
 if m_max:
     max_mhz = float(m_max.group(1))
-min_mhz = 0.0
-m_min = re.search(r"([0-9]+(?:\.[0-9]+)?)", lscpu_map.get("cpu min mhz", ""))
-if m_min:
-    min_mhz = float(m_min.group(1))
 
 cur_freqs = []
 for ln in read_txt(wd / "cpu_curfreq.txt").splitlines():
     try:
-        cur_freqs.append(int(ln.strip()) / 1000.0)  # kHz -> MHz
+        cur_freqs.append(int(ln.strip()) / 1000.0)
     except ValueError:
         pass
 if not cur_freqs:
     for m_f in re.findall(r"(?m)^cpu MHz\s*:\s*([0-9.]+)", read_txt(wd / "cpuinfo.txt")):
         cur_freqs.append(float(m_f))
 cur_avg_mhz = sum(cur_freqs) / len(cur_freqs) if cur_freqs else 0.0
-cur_max_mhz = max(cur_freqs) if cur_freqs else 0.0
+
+pkg_throttle = 0
+core_throttle = 0
+for ln in read_txt(wd / "throttle.txt").splitlines():
+    if "|" not in ln:
+        continue
+    k, v = ln.split("|", 1)
+    cnt = first_int(v)
+    if "package_throttle" in k:
+        pkg_throttle = max(pkg_throttle, cnt)
+    elif "core_throttle" in k:
+        core_throttle = max(core_throttle, cnt)
 
 def parse_cpu_stat(path):
     p = read_txt(path).split()
     if len(p) >= 6 and p[0] == "cpu":
-        vals = [int(x) for x in p[1:9] if x.isdigit()]
-        total = sum(vals)
-        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
-        return total, idle
-    return 0, 0
+        f = [int(x) for x in p[1:11] if x.isdigit()]
+        while len(f) < 8:
+            f.append(0)
+        u = f[0] + f[1]
+        sy = f[2] + f[5] + f[6]
+        idl = f[3]
+        iow = f[4]
+        stl = f[7]
+        tot = u + sy + idl + iow + stl
+        return u, sy, idl, iow, stl, tot
+    return 0, 0, 0, 0, 0, 0
 
-t1, i1 = parse_cpu_stat(wd / "cpu_stat1.txt")
-t2, i2 = parse_cpu_stat(wd / "cpu_stat2.txt")
-cpu_usage = round((1.0 - (i2 - i1) / (t2 - t1)) * 100.0, 1) if (t2 - t1) > 0 else 0.0
-cpu_usage = max(0.0, min(100.0, cpu_usage))
+u1, s1, id1, io1, st1, t1 = parse_cpu_stat(wd / "cpu_stat1.txt")
+u2, s2, id2, io2, st2, t2 = parse_cpu_stat(wd / "cpu_stat2.txt")
+dt = t2 - t1
+if dt > 0:
+    cpu_user_pct = round(max(0.0, (u2 - u1) / dt * 100.0), 1)
+    cpu_sys_pct = round(max(0.0, ((s2 - s1) + (st2 - st1)) / dt * 100.0), 1)
+    cpu_iow_pct = round(max(0.0, (io2 - io1) / dt * 100.0), 1)
+    cpu_usage = round(min(100.0, cpu_user_pct + cpu_sys_pct), 1)
+    cpu_idle_pct = round(max(0.0, 100.0 - cpu_user_pct - cpu_sys_pct - cpu_iow_pct), 1)
+else:
+    cpu_user_pct = cpu_sys_pct = cpu_iow_pct = cpu_usage = 0.0
+    cpu_idle_pct = 100.0
 
 load_parts = read_txt(wd / "loadavg.txt").split()
 load_str = " / ".join(load_parts[:3]) if len(load_parts) >= 3 else "N/A"
@@ -546,28 +647,39 @@ load_1m = float(load_parts[0]) if load_parts else 0.0
 top_cpu = []
 for ln in read_txt(wd / "top_cpu.txt").splitlines():
     p = ln.split(None, 3)
-    if len(p) == 4:
+    if len(p) == 4 and p[3] not in ("ps", "head"):
         top_cpu.append({"cpu": p[0], "mem": p[1], "rss_kb": first_int(p[2]), "cmd": p[3]})
+top_cpu = top_cpu[:4]
 
-# ----------------- 4. THU THẬP THÔNG TIN RAM & SWAP -----------------
+# ----------------- 4. RAM & SWAP -----------------
 meminfo = {}
 for ln in read_txt(wd / "meminfo.txt").splitlines():
     if ":" in ln:
         k, v = ln.split(":", 1)
-        meminfo[k.strip()] = first_int(v)  # kB
+        meminfo[k.strip()] = first_int(v)
 
-ram_total_mb = round(meminfo.get("MemTotal", 0) / 1024)
-ram_avail_mb = round(meminfo.get("MemAvailable", 0) / 1024)
-ram_free_mb = round(meminfo.get("MemFree", 0) / 1024)
-ram_cache_mb = round((meminfo.get("Cached", 0) + meminfo.get("Buffers", 0)) / 1024)
-ram_used_mb = max(0, ram_total_mb - ram_avail_mb)
-ram_pct = round(ram_used_mb / ram_total_mb * 100, 1) if ram_total_mb else 0.0
-ram_total_gb = round(meminfo.get("MemTotal", 0) / (1024 ** 2), 1)
+ram_total_kb = meminfo.get("MemTotal", 0)
+ram_avail_kb = meminfo.get("MemAvailable", 0)
+ram_free_kb = meminfo.get("MemFree", 0)
+ram_cache_kb = meminfo.get("Buffers", 0) + meminfo.get("Cached", 0) + meminfo.get("SReclaimable", 0)
+ram_slab_kb = meminfo.get("Slab", 0)
+ram_used_kb = max(0, ram_total_kb - ram_avail_kb)
+ram_reclaim_kb = max(0, ram_avail_kb - ram_free_kb) if ram_avail_kb >= ram_free_kb else 0
+
+ram_total_mb = round(ram_total_kb / 1024)
+ram_used_mb = round(ram_used_kb / 1024)
+ram_avail_mb = round(ram_avail_kb / 1024)
+ram_cache_mb = round(ram_cache_kb / 1024)
+ram_slab_mb = round(ram_slab_kb / 1024)
+ram_pct = round(ram_used_kb / ram_total_kb * 100.0, 1) if ram_total_kb else 0.0
+ram_reclaim_pct = round(ram_reclaim_kb / ram_total_kb * 100.0, 1) if ram_total_kb else 0.0
+ram_free_pct = max(0.0, round(100.0 - ram_pct - ram_reclaim_pct, 1))
+ram_total_gb = round(ram_total_kb / (1024 ** 2), 1)
 
 swap_total_mb = round(meminfo.get("SwapTotal", 0) / 1024)
 swap_free_mb = round(meminfo.get("SwapFree", 0) / 1024)
 swap_used_mb = max(0, swap_total_mb - swap_free_mb)
-swap_pct = round(swap_used_mb / swap_total_mb * 100, 1) if swap_total_mb else 0.0
+swap_pct = round(swap_used_mb / swap_total_mb * 100.0, 1) if swap_total_mb else 0.0
 
 swap_devs = []
 for ln in read_txt(wd / "swapon.txt").splitlines():
@@ -575,12 +687,10 @@ for ln in read_txt(wd / "swapon.txt").splitlines():
     if len(p) >= 4:
         swap_devs.append({"name": p[0], "type": p[1], "size_b": first_int(p[2]), "used_b": first_int(p[3])})
 
-# Phân tích dmidecode RAM sticks
 dmi_txt = read_txt(wd / "dmidecode.txt")
 ram_slots_total = sum(int(x) for x in re.findall(r"Number Of Devices:\s*(\d+)", dmi_txt))
 ram_sticks = []
-sections = re.split(r"(?m)^Memory Device\s*$", dmi_txt)
-for sec in sections[1:]:
+for sec in re.split(r"(?m)^Memory Device\s*$", dmi_txt)[1:]:
     body = sec.split("\nHandle ")[0]
     kv = {}
     for ln in body.splitlines():
@@ -612,298 +722,636 @@ for sec in sections[1:]:
 if ram_slots_total < len(ram_sticks):
     ram_slots_total = len(ram_sticks)
 if ram_sticks:
-    types_set = sorted({s["type"] for s in ram_sticks if s["type"]})
-    speeds_set = sorted({s["speed"] for s in ram_sticks if s["speed"] != "N/A"})
-    ram_summary_hw = f"{len(ram_sticks)}/{ram_slots_total} khe • {'/'.join(types_set)}"
-    if speeds_set:
-        ram_summary_hw += f" • {'/'.join(speeds_set)}"
+    ts = sorted({s["type"] for s in ram_sticks if s["type"]})
+    sp = sorted({s["speed"] for s in ram_sticks if s["speed"] != "N/A"})
+    ram_hw_short = f"{len(ram_sticks)}/{ram_slots_total} khe • {'/'.join(ts)}"
+    if sp:
+        ram_hw_short += f" @ {'/'.join(sp)}"
 else:
-    ram_summary_hw = "Không đọc được DMI (thiếu dmidecode hoặc máy ảo)"
+    ram_hw_short = "Không đọc được DMI"
 
 top_ram = []
 for ln in read_txt(wd / "top_ram.txt").splitlines():
     p = ln.split(None, 3)
-    if len(p) == 4:
+    if len(p) == 4 and p[3] not in ("ps", "head"):
         top_ram.append({"mem": p[0], "rss_kb": first_int(p[1]), "cpu": p[2], "cmd": p[3]})
+top_ram = top_ram[:4]
 
 max_temp = max((t["temp"] for t in raw_temps), default=0.0)
 max_temp_src = max(raw_temps, key=lambda x: x["temp"])["label"] if raw_temps else "N/A"
 
-# ----------------- 5. PHÂN TÍCH LỖI LOG (-b -1 & -b 0) -----------------
+# ----------------- 5. PHÂN TÍCH LỖI ĐỘNG & LOG -----------------
 PATTERNS = {
-    "disk": re.compile(
-        r"EXT4-fs error|BTRFS.*error|XFS.*error|FAT-fs.*error|Buffer I/O error|"
-        r"I/O error,\s*dev|nvme.*timeout|nvme.*reset|ata\d+.*(?:failed command|hard resetting|exception|SRST failed)|"
-        r"READ FPDMA QUEUED|blk_update_request:\s*I/O error|medium error|unrecovered read error",
+    "kernel": re.compile(
+        r"Machine Check Exception|mce:\s*\[Hardware Error\]|Kernel panic|"
+        r"BUG:\s*soft lockup|BUG:\s*hard LOCKUP|Watchdog detected hard LOCKUP|"
+        r"Oops:|INFO:\s*task\s+.+\s+blocked for more than|blocked for more than \d+ seconds",
         re.I,
     ),
-    "ram": re.compile(r"Out of memory|oom-kill|invoked oom-killer|Killed process", re.I),
-    "gpu": re.compile(r"GPU HANG|amdgpu.*ring.*timeout|i915.*GPU HANG|nouveau.*failed|NVRM:\s*Xid|drm:.*ERROR|gpu reset", re.I),
-    "kernel": re.compile(r"Machine Check Exception|mce:\s*\[Hardware Error\]|Kernel panic|BUG:\s*soft lockup|BUG:\s*hard LOCKUP|Watchdog detected hard LOCKUP|Oops:", re.I),
+    "disk": re.compile(
+        r"EXT4-fs error|BTRFS.*error|XFS.*error|FAT-fs.*error|Buffer I/O error|"
+        r"I/O error,\s*dev|nvme.*(?:timeout|reset|abort)|"
+        r"ata\d+.*(?:failed command|hard resetting|exception|SRST failed|COMRESET failed)|"
+        r"READ FPDMA QUEUED|blk_update_request:\s*I/O error|medium error|"
+        r"unrecovered read error|Remounting filesystem read-only",
+        re.I,
+    ),
+    "ram": re.compile(r"Out of memory|oom-kill|invoked oom-killer|Killed process \d+", re.I),
+    "gpu": re.compile(r"GPU HANG|amdgpu.*ring.*timeout|i915.*GPU HANG|nouveau.*failed|NVRM:\s*Xid|drm:.*ERROR|gpu reset|wedged", re.I),
+    "throttle": re.compile(r"cpu clock throttled|Package temperature above threshold|Core temperature above threshold", re.I),
     "crash": re.compile(r"dumped core|segfault at", re.I),
+    "bus": re.compile(r"PCIe Bus Error|AER:.*(?:Uncorrected|Corrected).*error|device descriptor read/64, error|device not accepting address", re.I),
 }
 
 META = {
-    "disk": ("Ổ cứng / I/O", "#ff4d6d"),
-    "kernel": ("CPU / Kernel / MCE", "#ff6b35"),
-    "gpu": ("GPU / Đồ họa", "#f472b6"),
+    "disk": ("Ổ cứng / I/O", "#ef4444"),
+    "kernel": ("Treo Kernel / MCE / Hung", "#f97316"),
     "ram": ("RAM / OOM Killer", "#a855f7"),
-    "crash": ("Crash ứng dụng", "#facc15"),
-    "shutdown": ("Tắt nóng bất thường", "#fb923c"),
-    "temp": ("Nhiệt độ cao", "#fb7185"),
-    "other": ("Lỗi hệ thống khác", "#38bdf8"),
+    "gpu": ("GPU / Đồ họa", "#ec4899"),
+    "throttle": ("Hạ xung nhiệt CPU", "#fb7185"),
+    "crash": ("Crash / Segfault", "#eab308"),
+    "shutdown": ("Tắt nóng bất thường", "#f59e0b"),
+    "bus": ("PCIe / USB Bus", "#14b8a6"),
+    "other": ("Log lỗi khác", "#64748b"),
 }
-UNIT_COLORS = ["#38bdf8", "#a855f7", "#00f5d4", "#facc15", "#f472b6", "#fb923c", "#4ade80", "#818cf8"]
-
-SYSLOG_RE = re.compile(r"^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\S+)\s+\S+\s+([^\s\[:]+)(?:\[\d+\])?:")
+UNIT_COLORS = ["#38bdf8", "#818cf8", "#2dd4bf", "#a855f7", "#eab308", "#94a3b8"]
+SYSLOG_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T\S+|[A-Za-z]{3}\s+\d+\s+\d{2}:\d{2}:\d{2})\s+\S+\s+([^:\[\n]+?)(?:\[\d+\])?:\s*(.*)$")
+TS_START_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T|[A-Za-z]{3}\s+\d+\s+\d{2}:)")
 
 counts_prev = collections.Counter()
 counts_curr = collections.Counter()
 other_prev = collections.Counter()
 other_curr = collections.Counter()
 sample_logs = []
-seen_logs = set()
+seen_sample_keys = set()
+counted_keys = set()
 crash_procs = collections.Counter()
 oom_killed_line = ""
 abnormal_shutdown = False
+last_crit_line = {}
 
 def push_sample(src, cat, line):
     key = (src, cat, line[:140])
-    if key in seen_logs:
+    if key in seen_sample_keys:
         return
-    if sum(1 for x in sample_logs if x["cat"] == cat) >= 12 or len(sample_logs) >= 80:
+    if sum(1 for x in sample_logs if x["cat"] == cat) >= 15 or len(sample_logs) >= 110:
         return
-    seen_logs.add(key)
+    seen_sample_keys.add(key)
     sample_logs.append({"src": src, "cat": cat, "line": line[:260]})
 
 def scan_lines(lines, src_tag, counter, other_counter, is_err_feed=False):
     global oom_killed_line
+    last_unit = "khác"
     for raw_ln in lines:
         ln = raw_ln.strip()
-        if not ln or "dev sr0" in ln:
+        if not ln or ln.startswith("-- ") or "dev sr0" in ln:
             continue
+        dedup_key = (src_tag, ln[:160])
+        already_counted = dedup_key in counted_keys
         matched_cat = None
-        for cat_id in ("kernel", "disk", "gpu", "ram", "crash"):
+        for cat_id in ("kernel", "disk", "ram", "gpu", "throttle", "crash", "bus"):
             if PATTERNS[cat_id].search(ln):
                 matched_cat = cat_id
                 break
         if matched_cat:
-            if not is_err_feed:
+            if not already_counted:
+                counted_keys.add(dedup_key)
                 counter[matched_cat] += 1
+                last_crit_line[matched_cat] = ln[:180]
+                if matched_cat == "ram" and "Killed process" in ln:
+                    oom_killed_line = ln
+                if matched_cat == "crash":
+                    mc = re.search(r"Process\s+\d+\s+\(([^)]+)\).*?dumped core", ln)
+                    if mc:
+                        crash_procs[mc.group(1)] += 1
+                    else:
+                        ms = re.search(r"\b([a-zA-Z0-9_.\-]+)\[\d+\]:\s*segfault at", ln)
+                        if ms:
+                            crash_procs[ms.group(1)] += 1
             push_sample(src_tag, matched_cat, ln)
-            if matched_cat == "ram" and "Killed process" in ln:
-                oom_killed_line = ln
-            if matched_cat == "crash" and not is_err_feed:
-                mc = re.search(r"Process\s+\d+\s+\(([^)]+)\).*?dumped core", ln)
-                if mc:
-                    crash_procs[mc.group(1)] += 1
-                else:
-                    ms = re.search(r"\b([a-zA-Z0-9_.\-]+)\[\d+\]:\s*segfault at", ln)
-                    if ms:
-                        crash_procs[ms.group(1)] += 1
-        elif is_err_feed:
+        elif is_err_feed and not already_counted:
             if "pam_systemd" in ln or "Failed to open /dev/null" in ln:
                 continue
+            counted_keys.add(dedup_key)
             mu = SYSLOG_RE.match(ln)
-            unit = mu.group(1).strip() if mu else "khác"
-            if unit.startswith("(") and unit.endswith(")"):
-                unit = unit[1:-1]
+            if mu:
+                unit = mu.group(1).strip()
+                if unit.startswith("(") and unit.endswith(")"):
+                    unit = unit[1:-1]
+                last_unit = unit
+            elif raw_ln[:1].isspace() or not TS_START_RE.match(ln):
+                unit = last_unit
+            else:
+                unit = "khác"
+                last_unit = "khác"
             other_counter[unit] += 1
             push_sample(src_tag, f"u:{unit}", ln)
 
 prev_all = (wd / "prev_all.log").read_text(encoding="utf-8", errors="replace").splitlines()
 prev_err = (wd / "prev_err.log").read_text(encoding="utf-8", errors="replace").splitlines()
 curr_all = (wd / "curr_all.log").read_text(encoding="utf-8", errors="replace").splitlines()
+curr_kern = (wd / "curr_kern.log").read_text(encoding="utf-8", errors="replace").splitlines()
 curr_err = (wd / "curr_err.log").read_text(encoding="utf-8", errors="replace").splitlines()
 
 if has_prev:
-    tail_txt = "\n".join(prev_all[-400:])
-    if not re.search(r"Reached target (?:Shutdown|Reboot)|systemd-shutdown|Power down\.|Rebooting\.", tail_txt):
+    tail_txt = "\n".join(prev_all[-500:])
+    if not re.search(r"Reached target (?:Shutdown|Reboot|shutdown\.target|reboot\.target|poweroff\.target)|systemd-shutdown|Power down\.|Rebooting\.|System is shutting down", tail_txt, re.I):
         abnormal_shutdown = True
         counts_prev["shutdown"] += 1
     scan_lines(prev_all, "-b -1", counts_prev, other_prev, is_err_feed=False)
     scan_lines(prev_err, "-b -1", counts_prev, other_prev, is_err_feed=True)
 
 scan_lines(curr_all, "-b 0", counts_curr, other_curr, is_err_feed=False)
+scan_lines(curr_kern, "-b 0", counts_curr, other_curr, is_err_feed=False)
 scan_lines(curr_err, "-b 0", counts_curr, other_curr, is_err_feed=True)
 
-# Gom top nguồn lỗi "other" thành các nhóm rõ ràng (thay vì gộp 1 cục 383 dòng)
 other_total_by_unit = other_prev + other_curr
 top_other_units = [u for u, _ in other_total_by_unit.most_common(5)]
 other_misc_prev = sum(v for u, v in other_prev.items() if u not in top_other_units)
 other_misc_curr = sum(v for u, v in other_curr.items() if u not in top_other_units)
 
-# ----------------- 6. CHẨN ĐOÁN, CHẤM ĐIỂM & ĐỀ XUẤT -----------------
+# ----------------- 6. CHẨN ĐOÁN RÕ LỖI GÌ & GỢI Ý NÊN LÀM GÌ -----------------
 issues = []
-advices = []
-seen_adv = set()
-
-def add_issue(cat, sev, title):
-    issues.append({"cat": cat, "sev": sev, "title": title})
-
-def add_advice(cat, text):
-    if text not in seen_adv:
-        seen_adv.add(text)
-        advices.append({"cat": cat, "text": text})
-
 score = 100
-has_critical_disk = False
+has_crit_disk = False
 
+def add_issue(cat, sev, tag, title, evidence, impact, action, cmd=""):
+    issues.append({
+        "cat": cat, "sev": sev, "tag": tag,
+        "title": title, "evidence": evidence,
+        "impact": impact, "action": action, "cmd": cmd,
+    })
+
+# Đánh giá từng ổ cứng
 for d in disks:
     dev, model = d["dev"], d["model"]
+    st = "ok"
     if d["health_status"] == "fail":
-        has_critical_disk = True
-        score -= 50
+        st = "crit"
+        has_crit_disk = True
+        score -= 45
         d["disk_score"] = 10
-        add_issue("disk", "crit", f"Ổ cứng {dev} ({model}) báo trạng thái SMART: {d['health_label']}.")
-        add_advice("disk", f"Sao lưu dữ liệu trên {dev} ngay và thay ổ cứng mới.")
+        add_issue(
+            "disk", "crit", "Ổ cứng / SMART",
+            f"Ổ cứng {dev} ({model}) báo S.M.A.R.T lỗi ({d['health_label']})",
+            f"SMART overall-health = {d['health_label']}, Bad={d['bad_total']}",
+            "Nguy cơ cao gây treo máy khi đọc trúng vùng hỏng và mất dữ liệu đột ngột.",
+            f"Sao lưu ngay dữ liệu quan trọng trên {dev} sang ổ khác và chuẩn bị thay ổ mới.",
+            f"sudo smartctl -x {dev} | less",
+        )
     elif d["health_status"] == "unknown":
+        if st == "ok":
+            st = "warn"
         score -= 5
-        d["disk_score"] = 75
-        add_issue("disk", "info", f"Không đọc được SMART trên {dev} ({model}) (có thể qua hộp USB hoặc quyền giới hạn).")
+        d["disk_score"] = 78
+        add_issue(
+            "disk", "info", "Ổ cứng / SMART",
+            f"Không đọc được S.M.A.R.T trên {dev} ({model})",
+            "Có thể do hộp chuyển USB/RAID controller chưa hỗ trợ truyền lệnh SMART.",
+            "Chưa đủ dữ liệu đánh giá bad sector vật lý của ổ này.",
+            f"Nếu là ổ gắn qua box USB, thử đọc lại với cờ -d sat hoặc -d sntjmicron/usbjmicron.",
+            f"sudo smartctl -d sat -H -A {dev}",
+        )
 
     if d["is_nvme"]:
         if d["bad_total"] > 0:
-            has_critical_disk = True
-            score -= min(40, 20 + d["bad_total"])
-            d["disk_score"] = max(5, d["disk_score"] - min(60, 35 + d["bad_total"]))
-            add_issue("disk", "crit", f"Ổ NVMe {dev} phát sinh {d['bad_total']:,} lỗi Media and Data Integrity Errors.")
-            add_advice("disk", f"Sao lưu dữ liệu và theo dõi sát chỉ số Media Errors trên {dev}; nếu tăng tiếp nên thay ổ.")
+            st = "crit"
+            has_crit_disk = True
+            score -= min(40, 22 + d["bad_total"])
+            d["disk_score"] = max(5, d["disk_score"] - min(60, 38 + d["bad_total"]))
+            add_issue(
+                "disk", "crit", "Ổ cứng NVMe",
+                f"Ổ NVMe {dev} phát sinh {d['bad_total']:,} lỗi toàn vẹn dữ liệu (Media Errors)",
+                f"Media and Data Integrity Errors={d['bad_total']:,}, Error Log={d['err_log']:,}",
+                "Có thể gây lỗi đọc file, đứng hình tạm thời hoặc hỏng hệ thống tệp.",
+                f"Sao lưu dữ liệu trên {dev} và theo dõi nếu số Media Errors tiếp tục tăng thì thay ổ.",
+                f"sudo smartctl -A {dev}",
+            )
         if d["spare"] is not None:
             if d["spare"] <= d["spare_thresh"]:
+                st = "crit"
                 score -= 20
                 d["disk_score"] = max(10, d["disk_score"] - 35)
-                add_issue("disk", "crit", f"Ổ NVMe {dev} có vùng dự phòng thấp ({d['spare']}%, ngưỡng {d['spare_thresh']}%).")
+                add_issue(
+                    "disk", "crit", "Ổ cứng NVMe",
+                    f"Vùng dự phòng (Available Spare) của {dev} xuống mức nguy hiểm ({d['spare']}%)",
+                    f"Spare={d['spare']}% (ngưỡng cảnh báo={d['spare_thresh']}%)",
+                    "SSD gần hết block dự phòng thay thế, rủi ro chuyển sang read-only hoặc lỗi ổ.",
+                    f"Lên kế hoạch sao lưu và thay thế ổ NVMe {dev} sớm.",
+                )
             elif d["spare"] < 25:
+                if st == "ok":
+                    st = "warn"
                 score -= 8
                 d["disk_score"] = max(20, d["disk_score"] - 15)
-                add_issue("disk", "warn", f"Ổ NVMe {dev} còn {d['spare']}% vùng dự phòng.")
-        if d["used"] is not None and d["used"] >= 90:
-            score -= 15
-            d["disk_score"] = max(15, d["disk_score"] - 30)
-            add_issue("disk", "warn", f"Ổ NVMe {dev} đã hao mòn {d['used']}%.")
-            add_advice("disk", f"Sao lưu định kỳ và chuẩn bị thay ổ NVMe {dev}.")
-    else:
-        if d["bad_total"] > 0:
-            has_critical_disk = True
-            score -= min(40, 20 + d["bad_total"])
-            d["disk_score"] = max(5, d["disk_score"] - min(65, 35 + d["bad_total"]))
-            add_issue("disk", "crit", f"Ổ {dev} có {d['bad_total']:,} bad sector (R={d['realloc']}, P={d['pending']}, U={d['uncorr']}).")
-            add_advice("disk", f"Sao lưu dữ liệu trên {dev} và thay ổ mới để tránh treo khi đọc trúng vùng bad sector.")
-        if d["reported_uncorr"] > 0:
-            score -= 8
-            d["disk_score"] = max(10, d["disk_score"] - 12)
-            add_issue("disk", "warn", f"Ổ {dev} ghi nhận {d['reported_uncorr']:,} lỗi Reported_Uncorrect (ID 187).")
-        if d["crc"] > 0:
-            score -= 8
-            d["disk_score"] = max(20, d["disk_score"] - 15)
-            add_issue("disk", "warn", f"Ổ {dev} có {d['crc']:,} lỗi UDMA CRC (thường do cáp SATA lỏng/hỏng).")
-            add_advice("disk", f"Kiểm tra hoặc thay cáp SATA và vệ sinh cổng cắm cho {dev}.")
-        if d["life_left"] is not None and d["life_left"] <= 15:
+                add_issue(
+                    "disk", "warn", "Ổ cứng NVMe",
+                    f"Vùng dự phòng NVMe {dev} đang giảm còn {d['spare']}%",
+                    f"Available Spare={d['spare']}%, Used={d['used']}%",
+                    "Chưa hỏng ngay nhưng cho thấy ổ đã hao mòn đáng kể.",
+                    f"Theo dõi định kỳ hàng tháng và duy trì bản sao lưu.",
+                )
+        if d["used"] is not None and d["used"] >= 85:
+            if st == "ok":
+                st = "warn"
             score -= 12
             d["disk_score"] = max(15, d["disk_score"] - 25)
-            add_issue("disk", "warn", f"Tuổi thọ SSD {dev} chỉ còn khoảng {d['life_left']}%.")
-            add_advice("disk", f"Chuẩn bị kế hoạch sao lưu và thay SSD {dev}.")
+            add_issue(
+                "disk", "warn", "Ổ cứng NVMe",
+                f"Ổ NVMe {dev} đã hao mòn {d['used']}% tuổi thọ thiết kế",
+                f"Percentage Used={d['used']}%, Đã ghi={d['written_str'] or 'N/A'}",
+                "Độ bền ghi NAND đã dùng gần hết.",
+                f"Chủ động sao lưu và tính phương án thay ổ mới.",
+            )
+    else:
+        if d["bad_total"] > 0:
+            st = "crit"
+            has_crit_disk = True
+            score -= min(40, 22 + d["bad_total"])
+            d["disk_score"] = max(5, d["disk_score"] - min(65, 38 + d["bad_total"]))
+            add_issue(
+                "disk", "crit", "Bad Sector",
+                f"Ổ {dev} phát hiện {d['bad_total']:,} bad sector vật lý",
+                f"Reallocated={d['realloc']}, Pending={d['pending']}, Uncorrectable={d['uncorr']}",
+                "Nguyên nhân trực tiếp thường gặp khiến máy đứng cứng, đọc file cực chậm hoặc văng vào initramfs.",
+                f"Sao lưu dữ liệu trên {dev} ngay và thay ổ mới; không nên tiếp tục dùng cho hệ điều hành.",
+                f"sudo smartctl -A {dev} | grep -iE 'reallocated|pending|uncorrect|crc'",
+            )
+        if d["reported_uncorr"] > 0:
+            if st == "ok":
+                st = "warn"
+            score -= 8
+            d["disk_score"] = max(10, d["disk_score"] - 14)
+            add_issue(
+                "disk", "warn", "Ổ cứng / SMART",
+                f"Ổ {dev} ghi nhận {d['reported_uncorr']:,} lỗi đọc không sửa được (Reported_Uncorrect)",
+                f"ID 187 Reported_Uncorrect = {d['reported_uncorr']:,}",
+                "Báo hiệu đã có lần đọc dữ liệu thất bại ở mức phần cứng.",
+                f"Theo dõi xem chỉ số này có tăng thêm không và kiểm tra lại bằng short/long self-test.",
+                f"sudo smartctl -t short {dev}",
+            )
+        if d["crc"] > 0:
+            if st == "ok":
+                st = "warn"
+            score -= 8
+            d["disk_score"] = max(20, d["disk_score"] - 15)
+            add_issue(
+                "disk", "warn", "Cáp / Cổng SATA",
+                f"Ổ {dev} có {d['crc']:,} lỗi truyền tải UDMA CRC",
+                f"ID 199 UDMA_CRC_Error_Count = {d['crc']:,}",
+                "Thường do cáp SATA lỏng/hỏng hoặc tiếp xúc cổng kém, có thể làm đứt kết nối ổ và đứng máy.",
+                f"Thay cáp SATA mới hoặc vệ sinh/đổi cổng cắm trên mainboard cho {dev}, rồi theo dõi chỉ số có tăng nữa không.",
+            )
+        if d["life_left"] is not None and d["life_left"] <= 20:
+            if st == "ok":
+                st = "warn"
+            score -= 10
+            d["disk_score"] = max(15, d["disk_score"] - 22)
+            add_issue(
+                "disk", "warn", "Tuổi thọ SSD",
+                f"Tuổi thọ SSD {dev} chỉ còn khoảng {d['life_left']}%",
+                f"Đã dùng ~{d['used']}%, Đã ghi={d['written_str'] or 'N/A'}",
+                "SSD gần cuối chu kỳ bền ghi, dễ phát sinh lỗi ngẫu nhiên về sau.",
+                "Chuẩn bị sao lưu định kỳ và thay SSD mới.",
+            )
 
     if d["temp"] is not None:
-        if (not d["is_nvme"] and d["temp"] >= 65) or (d["is_nvme"] and d["temp"] >= 75):
-            add_issue("temp", "warn", f"Nhiệt độ ổ {dev} cao ({d['temp']}°C).")
-            add_advice("temp", f"Kiểm tra khe thoáng/tản nhiệt cho ổ {dev}.")
+        if (d["is_hdd"] and d["temp"] >= 55) or (not d["is_hdd"] and not d["is_nvme"] and d["temp"] >= 65) or (d["is_nvme"] and d["temp"] >= 75):
+            if st == "ok":
+                st = "warn"
+            score -= 5
+            d["disk_score"] = max(20, d["disk_score"] - 10)
+            add_issue(
+                "disk", "warn", "Nhiệt độ ổ cứng",
+                f"Nhiệt độ ổ {dev} khá cao ({d['temp']}°C)",
+                f"{model} đang hoạt động ở {d['temp']}°C",
+                "Nhiệt cao kéo dài dễ làm ổ SSD giảm tốc độ đột ngột (thermal throttle) hoặc giảm tuổi thọ.",
+                "Kiểm tra luồng gió trong vỏ máy, kê thoáng máy hoặc thêm tản nhiệt cho SSD.",
+            )
 
     for pt in d["parts"]:
-        if pt["used_pct"] >= 92:
-            score -= 6
-            add_issue("disk", "warn", f"Phân vùng {pt['mount']} ({pt['fs']}) gần đầy ({pt['used_pct']:.1f}%).")
-            add_advice("disk", f"Dọn bớt file tạm/log trên phân vùng {pt['mount']} để tránh lỗi ghi hệ thống.")
+        if pt["used_pct"] >= 95:
+            st = "crit" if pt["used_pct"] >= 98 else ("warn" if st == "ok" else st)
+            score -= 8
+            add_issue(
+                "disk", "crit" if pt["used_pct"] >= 98 else "warn", "Đầy ổ đĩa",
+                f"Phân vùng {pt['mount']} gần hết dung lượng ({pt['used_pct']:.1f}%)",
+                f"{pt['fs']} ({pt['fstype']}): {fmt_bytes(pt['used_b'])} / {fmt_bytes(pt['total_b'])}",
+                "Đầy phân vùng gốc (/) có thể khiến giao diện đăng nhập lặp vô hạn hoặc ứng dụng treo.",
+                f"Dọn cache APT, log cũ và file rác trên {pt['mount']}.",
+                "sudo apt clean && sudo journalctl --vacuum-time=7d",
+            )
+        elif pt["used_pct"] >= 90:
+            if st == "ok":
+                st = "warn"
+            score -= 4
+            add_issue(
+                "disk", "warn", "Dung lượng ổ đĩa",
+                f"Phân vùng {pt['mount']} đã dùng {pt['used_pct']:.1f}%",
+                f"{pt['fs']}: còn trống {fmt_bytes(pt['avail_b'])}",
+                "Ít dung lượng trống làm SSD ghi chậm hơn.",
+                f"Chủ động dọn bớt file lớn không dùng trong {pt['mount']}.",
+                f"sudo du -xhd1 {pt['mount']} | sort -h",
+            )
 
-# Nhiệt độ CPU & tổng thể
-thermald_failed = any("thermald" in fn.lower() for fn in failed_names)
-if max_temp >= 85:
+    d["disk_status"] = st
+
+# Lỗi ổ cứng/I/O trong log + PSI IO
+disk_log_err = counts_prev["disk"] + counts_curr["disk"]
+if disk_log_err > 0:
+    has_crit_disk = True
     score -= 20
-    add_issue("temp", "crit", f"Nhiệt độ hệ thống rất cao ({max_temp:.0f}°C tại {max_temp_src}), dễ gây hạ xung (throttle), đứng máy hoặc tắt nguồn.")
-    if thermald_failed:
-        add_advice("temp", "Kiểm tra & khôi phục dịch vụ thermald.service đang lỗi (thường giúp điều tiết nhiệt CPU Intel): sudo systemctl status thermald.service && journalctl -u thermald.service -b")
-    add_advice("temp", "Vệ sinh khe tản nhiệt, kiểm tra quạt CPU và tra lại keo tản nhiệt.")
-elif max_temp >= 75:
+    add_issue(
+        "disk", "crit", "Lỗi I/O / Filesystem",
+        f"Nhật ký ghi nhận {disk_log_err:,} dòng lỗi đọc/ghi ổ cứng hoặc hệ thống tệp",
+        last_crit_line.get("disk", "EXT4/NVMe/ATA timeout"),
+        "Lỗi I/O hoặc reset link SATA/NVMe là một trong những nguyên nhân trực tiếp gây đứng máy cứng 5–30 giây hoặc treo hẳn.",
+        "Kiểm tra lại cáp/cổng ổ đĩa, sao lưu dữ liệu và kiểm tra phân vùng bằng fsck từ Live USB. Nếu dùng NVMe, thử thêm nvme_core.default_ps_max_latency_us=0 vào GRUB.",
+        "sudo journalctl -k -b -1 -b 0 --no-pager | grep -iE 'EXT4-fs|I/O error|nvme.*timeout|ata.*reset' | tail -n 20",
+    )
+
+if psi_io["ok"] and psi_io["some10"] >= 15.0:
     score -= 8
-    add_issue("temp", "warn", f"Nhiệt độ hệ thống khá cao ({max_temp:.0f}°C tại {max_temp_src}).")
-    if thermald_failed:
-        add_advice("temp", "Dịch vụ thermald.service đang lỗi, kiểm tra log bằng: journalctl -u thermald.service -b")
-    add_advice("temp", "Theo dõi nhiệt độ khi chạy tải nặng và kiểm tra lưu thông gió/quạt.")
+    add_issue(
+        "disk", "warn", "Nghẽn I/O ổ đĩa",
+        f"Hệ thống đang bị chờ đọc/ghi ổ đĩa cao (PSI I/O {psi_io['some10']:.1f}%)",
+        f"iowait CPU={cpu_iow_pct:.1f}%, PSI I/O some avg10={psi_io['some10']:.1f}% / avg60={psi_io['some60']:.1f}%",
+        "Ứng dụng có thể khựng/not responding khi ổ đĩa xử lý không kịp.",
+        "Kiểm tra tiến trình đang đọc/ghi mạnh (iotop hoặc dstat) và tình trạng đầy/bad sector ổ.",
+        "sudo iotop -aoP -n 3 || ps -eo stat,pid,comm | awk '$1 ~ /D/'",
+    )
 
-# CPU tải cao
-if cpu_usage >= 90 or (logical_cpus and load_1m > logical_cpus * 1.8):
-    score -= 8
-    add_issue("kernel", "warn", f"CPU đang tải cao ({cpu_usage:.1f}%, load avg {load_str} trên {logical_cpus} luồng).")
-    if top_cpu:
-        add_advice("kernel", f"Kiểm tra tiến trình đang dùng nhiều CPU nhất: '{top_cpu[0]['cmd']}' ({top_cpu[0]['cpu']}%).")
+# Tổng kết trạng thái ổ cứng
+if not disks:
+    disk_overall_status, disk_overall_label = "warn", "CHƯA RÕ"
+elif any(d["disk_status"] == "crit" for d in disks) or disk_log_err > 0:
+    disk_overall_status, disk_overall_label = "crit", "CÓ LỖI"
+elif any(d["disk_status"] == "warn" for d in disks) or (psi_io["ok"] and psi_io["some10"] >= 15.0):
+    disk_overall_status, disk_overall_label = "warn", "LƯU Ý"
+else:
+    disk_overall_status, disk_overall_label = "ok", "TỐT"
 
-# RAM & Swap (nhận diện hợp lý theo dung lượng RAM thực tế)
-if swap_total_mb == 0:
-    score -= 10
-    add_issue("ram", "warn", "Hệ thống chưa có Swap (0 MB), có thể đứng máy nếu xảy ra tràn RAM.")
-    add_advice("ram", "Tạo /swapfile 4GB–8GB để làm vùng đệm an toàn khi RAM đầy.")
-elif ram_total_mb <= 16384 and swap_total_mb < 4096:
-    score -= 6
-    add_issue("ram", "warn", f"Swap thấp ({swap_total_mb:,} MB trên máy {ram_total_gb} GB RAM), dễ đứng máy khi mở nhiều ứng dụng.")
-    add_advice("ram", "Tăng /swapfile lên 4GB–8GB.")
-elif ram_total_mb > 16384 and swap_total_mb < 1024:
-    add_issue("ram", "info", f"Máy có RAM lớn ({ram_total_gb} GB, đang dùng {ram_pct:.1f}%) nhưng Swap chỉ {swap_total_mb:,} MB (đủ cho tác vụ thường ngày).")
-
+# ----------------- ĐÁNH GIÁ RAM (QUÁ TẢI KHÔNG?) -----------------
 oom_total = counts_prev["ram"] + counts_curr["ram"]
+if ram_pct >= 90 or oom_total > 0 or psi_mem["some10"] >= 15.0 or psi_mem["full10"] >= 5.0:
+    ram_status, ram_verdict = "crit", "QUÁ TẢI"
+elif ram_pct >= 75 or (swap_total_mb >= 512 and swap_pct >= 50) or psi_mem["some10"] >= 5.0:
+    ram_status, ram_verdict = "warn", "HƠI CAO"
+else:
+    ram_status, ram_verdict = "ok", "ỔN"
+
 if oom_total > 0:
     score -= 20
-    extra = f" ({oom_killed_line.split('Killed process', 1)[-1].strip()[:80]})" if oom_killed_line else ""
-    add_issue("ram", "crit", f"Hệ thống ghi nhận {oom_total} sự kiện tràn RAM / OOM Killer{extra}.")
-    add_advice("ram", "Tăng Swap và cài 'earlyoom' để tự đóng tiến trình ngốn RAM trước khi cứng máy.")
-elif not earlyoom_active and (ram_total_mb <= 16384 or ram_pct >= 75):
-    add_advice("ram", "Cân nhắc cài 'sudo apt install earlyoom -y' để hạn chế tràn RAM gây cứng chuột/bàn phím.")
+    extra = f" ({oom_killed_line.split('Killed process', 1)[-1].strip()[:90]})" if oom_killed_line else ""
+    add_issue(
+        "ram", "crit", "Tràn RAM / OOM",
+        f"Phát hiện {oom_total:,} sự kiện tràn RAM (OOM Killer kích hoạt)",
+        f"RAM hiện tại: {ram_pct:.1f}%{extra}",
+        "Khi RAM cạn, Linux khựng nặng/cứng chuột rồi tự kill ứng dụng để thoát treo.",
+        "Đóng bớt ứng dụng nặng, tăng /swapfile lên 4GB–8GB và cài earlyoom để xử lý sớm trước khi treo giao diện.",
+        "sudo apt install earlyoom -y && sudo systemctl enable --now earlyoom",
+    )
+elif ram_pct >= 85:
+    score -= 10
+    top_r = f" (lớn nhất: {top_ram[0]['cmd']} {top_ram[0]['mem']}%)" if top_ram else ""
+    add_issue(
+        "ram", "warn", "RAM cao",
+        f"RAM đang sử dụng rất cao ({ram_pct:.1f}%){top_r}",
+        f"Đã dùng {ram_used_mb:,} / {ram_total_mb:,} MB, khả dụng {ram_avail_mb:,} MB",
+        "Dễ bị giật/đơ khi mở thêm tab trình duyệt hoặc biên dịch code.",
+        "Tắt bớt tiến trình chiếm RAM cao và đảm bảo Swap đủ lớn (4GB–8GB).",
+        "ps -eo pid,%mem,rss,comm --sort=-rss | head -n 10",
+    )
 
-# Kết luận từ log phiên trước & lỗi nghiêm trọng
+if swap_total_mb == 0:
+    score -= 8
+    add_issue(
+        "ram", "warn", "Thiếu Swap",
+        "Hệ thống chưa có Swap (0 MB)",
+        f"RAM tổng: {ram_total_gb} GB, Swap: 0 MB",
+        "Nếu đột ngột có tiến trình ngốn hết RAM, máy không có vùng đệm và dễ đứng cứng.",
+        "Tạo /swapfile 4GB–8GB để phòng tràn RAM.",
+        "sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile",
+    )
+elif ram_total_mb <= 16384 and swap_total_mb < 4096:
+    score -= 5
+    add_issue(
+        "ram", "warn", "Swap thấp",
+        f"Swap khá thấp ({swap_total_mb:,} MB trên máy {ram_total_gb} GB RAM)",
+        f"Swap đang dùng: {swap_used_mb:,} / {swap_total_mb:,} MB",
+        "Có thể đứng máy khi mở nhiều tab trình duyệt hoặc ứng dụng Electron.",
+        "Tăng /swapfile lên 4GB–8GB và cân nhắc cài earlyoom.",
+        "sudo apt install earlyoom -y",
+    )
+elif ram_total_mb > 16384 and swap_total_mb < 1024:
+    add_issue(
+        "ram", "info", "Swap nhỏ",
+        f"Swap hiện chỉ {swap_total_mb:,} MB nhưng RAM thực đang rất dư ({ram_total_gb} GB, dùng {ram_pct:.1f}%)",
+        "Không có dấu hiệu OOM/tràn RAM.",
+        "Hiếm khi gây đứng máy với tác vụ văn phòng/lập trình thông thường.",
+        "Không bắt buộc nâng ngay; chỉ tăng lên 4GB nếu bạn chạy máy ảo, Docker hoặc biên dịch lớn.",
+    )
+
+# ----------------- ĐÁNH GIÁ CPU (QUÁ TẢI KHÔNG?) -----------------
+hang_err = counts_prev["kernel"]
+hang_err_curr = counts_curr["kernel"]
+hang_total = hang_err + hang_err_curr
+throttle_log = counts_prev["throttle"] + counts_curr["throttle"]
+thermald_failed = any("thermald" in fn.lower() for fn in failed_names)
+
+if cpu_usage >= 90 or (logical_cpus and load_1m >= logical_cpus * 1.8) or (cpu_temp or 0) >= 88 or psi_cpu["some10"] >= 30.0 or hang_total > 0:
+    cpu_status, cpu_verdict = "crit", "QUÁ TẢI"
+elif cpu_usage >= 70 or (logical_cpus and load_1m >= logical_cpus * 1.0) or (cpu_temp or 0) >= 78 or cpu_iow_pct >= 20 or psi_cpu["some10"] >= 12.0 or pkg_throttle > 0 or throttle_log > 0:
+    cpu_status, cpu_verdict = "warn", "HƠI CAO"
+else:
+    cpu_status, cpu_verdict = "ok", "ỔN"
+
+if hang_total > 0:
+    score -= 25
+    add_issue(
+        "kernel", "crit", "Kernel / Treo cứng",
+        f"Phát hiện {hang_total:,} lỗi treo Kernel, Soft/Hard Lockup, Hung Task hoặc lỗi phần cứng MCE",
+        last_crit_line.get("kernel", "Kernel panic / MCE / Lockup"),
+        "Đây là nhóm lỗi trực tiếp làm đứng cứng màn hình, liệt chuột/bàn phím hoặc tự khởi động lại.",
+        "Kiểm tra nhiệt độ, vệ sinh chân RAM, test RAM bằng MemTest86 và thử chuyển bản Kernel ổn định hơn (LTS).",
+        "sudo journalctl -k -b -1 -b 0 --no-pager | grep -iE 'mce|lockup|panic|blocked for more than|oops' | tail -n 20",
+    )
+
+if cpu_usage >= 90 or (logical_cpus and load_1m >= logical_cpus * 1.8):
+    score -= 8
+    tc = f" ({top_cpu[0]['cmd']} đang chiếm {top_cpu[0]['cpu']}%)" if top_cpu else ""
+    add_issue(
+        "kernel", "warn", "CPU tải cao",
+        f"CPU đang chịu tải nặng: {cpu_usage:.1f}%, Load Avg {load_str} trên {logical_cpus} luồng{tc}",
+        f"User={cpu_user_pct:.1f}%, Sys={cpu_sys_pct:.1f}%, I/O wait={cpu_iow_pct:.1f}%",
+        "Làm máy phản hồi chậm, giật khung hình hoặc tưởng như đứng máy.",
+        "Kiểm tra và dừng tiến trình bất thường chiếm CPU kéo dài.",
+        "ps -eo pid,%cpu,%mem,stat,comm --sort=-%cpu | head -n 10",
+    )
+elif logical_cpus and load_1m >= max(1.5, logical_cpus * 0.25) and cpu_usage < 20 and cpu_iow_pct < 5:
+    add_issue(
+        "kernel", "info", "Load Avg cao hơn tải CPU",
+        f"CPU hiện rảnh ({cpu_usage:.1f}%) nhưng Load Avg 1p/5p/15p là {load_str}",
+        "Thường do máy vừa chạy xong tác vụ nặng hoặc có tiến trình kẹt ở trạng thái D (chờ I/O).",
+        "Nếu không thấy tiến trình D-state kéo dài thì thường tự giảm sau vài phút.",
+        "Kiểm tra xem có tiến trình nào đang kẹt chờ ổ đĩa/mạng không.",
+        "ps -eo stat,pid,comm | awk '$1 ~ /D/'",
+    )
+
+if max_temp >= 85:
+    score -= 18
+    t_note = "Dịch vụ thermald.service đang lỗi (thường giúp điều tiết nhiệt CPU Intel)." if thermald_failed else "Hệ thống tản nhiệt có thể đang bí bụi hoặc keo tản nhiệt khô."
+    t_cmd = "sudo systemctl status thermald.service --no-pager && sudo journalctl -u thermald.service -b -n 25 --no-pager" if thermald_failed else "sensors || cat /sys/class/thermal/thermal_zone*/temp"
+    add_issue(
+        "throttle", "crit", "Quá nhiệt",
+        f"Nhiệt độ hệ thống rất cao: {max_temp:.0f}°C tại {max_temp_src}",
+        f"CPU hiện tại={cpu_temp_disp}, Bộ đếm throttle={pkg_throttle:,} (log={throttle_log})",
+        f"Quá nhiệt thường làm CPU tụt xung đột ngột (lag/đứng máy) hoặc sập nguồn bảo vệ. {t_note}",
+        "Vệ sinh khe gió, kiểm tra quạt CPU/keo tản nhiệt và xử lý dịch vụ thermald nếu đang lỗi.",
+        t_cmd,
+    )
+elif max_temp >= 75:
+    score -= 7
+    is_wifi_hot = "iwlwifi" in max_temp_src.lower()
+    if is_wifi_hot:
+        add_issue(
+            "throttle", "warn", "Nhiệt độ Wi-Fi cao",
+            f"Điểm nóng nhất là card Wi-Fi ({max_temp:.0f}°C tại {max_temp_src}), CPU đang ở {cpu_temp_disp}",
+            f"Nhiệt CPU={cpu_temp_disp}, Nhiệt card Wi-Fi={max_temp:.0f}°C",
+            "Card Wi-Fi nóng thường gây rớt mạng/chậm hơn là treo toàn máy; vẫn nên để ý lưu thông gió trong vỏ máy.",
+            "Kiểm tra khe tản gió máy tính/mini-PC và xem lại thermald.service nếu đang lỗi.",
+            "sudo journalctl -u thermald.service -b --no-pager -n 25" if thermald_failed else "iwconfig 2>/dev/null || ip -br link",
+        )
+    else:
+        add_issue(
+            "throttle", "warn", "Nhiệt độ khá cao",
+            f"Nhiệt độ tại {max_temp_src} đang ở {max_temp:.0f}°C",
+            f"CPU={cpu_temp_disp}, Bộ đếm throttle={pkg_throttle:,}",
+            "Nếu tăng tiếp lên trên 85–90°C khi chạy tải nặng sẽ dễ hạ xung hoặc treo máy.",
+            "Theo dõi nhiệt độ khi tải nặng, vệ sinh quạt và kiểm tra thermald.service (nếu dùng Intel).",
+            "sudo journalctl -u thermald.service -b --no-pager -n 25" if thermald_failed else "",
+        )
+
+if pkg_throttle > 0 or throttle_log > 0:
+    add_issue(
+        "throttle", "warn", "CPU bị hạ xung nhiệt",
+        f"Ghi nhận CPU từng bị hạ xung do nhiệt (throttle count={pkg_throttle:,}, log={throttle_log})",
+        last_crit_line.get("throttle", f"package_throttle_count={pkg_throttle}"),
+        "CPU tự giảm tốc khi nóng làm máy giật/khựng rõ rệt dù % tải không cao.",
+        "Kiểm tra bụi khe tản nhiệt, tốc độ quạt và keo tản nhiệt.",
+    )
+
+# Lỗi động khác: tắt nóng, GPU, crash, PCIe/USB, systemd failed
 if not has_prev:
-    add_issue("shutdown", "info", "Không có nhật ký phiên trước (-b -1) (mới bật lưu log hoặc ngắt điện đột ngột).")
+    add_issue(
+        "shutdown", "info", "Thiếu log phiên trước",
+        "Không tìm thấy nhật ký lần khởi động trước (-b -1)",
+        "Có thể mới bật lưu log bền vững hoặc máy mất nguồn đột ngột trước khi kịp ghi.",
+        "Khó đối chiếu chính xác nguyên nhân lần treo máy trước đó.",
+        "Bật lưu journalctl bền vững trên ổ đĩa để giữ log sau mỗi lần tắt nóng.",
+        "sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald",
+    )
 elif abnormal_shutdown:
     score -= 15
-    add_issue("shutdown", "crit", "Phiên trước (-b -1) kết thúc bất thường (tắt nóng hoặc mất nguồn đột ngột).")
+    add_issue(
+        "shutdown", "crit", "Tắt nóng bất thường",
+        "Phiên khởi động trước (-b -1) không kết thúc bằng lệnh tắt/reboot sạch",
+        "Không thấy target Shutdown/Reboot ở cuối log -b -1.",
+        "Thường xảy ra khi máy treo cứng buộc phải giữ nút nguồn hoặc mất điện đột ngột.",
+        "Mở tab Log lỗi để xem 20 dòng cuối phiên -b -1 ngay trước thời điểm đứt log.",
+        "sudo journalctl -b -1 --no-pager -n 40",
+    )
 
-has_nvme = any(d["is_nvme"] for d in disks)
-if counts_prev["disk"] + counts_curr["disk"] > 0:
-    score -= 20
-    add_issue("disk", "crit", f"Phát hiện {counts_prev['disk'] + counts_curr['disk']} dòng lỗi đọc/ghi ổ cứng hoặc filesystem (EXT4/NVMe/ATA timeout).")
-    if has_nvme:
-        add_advice("disk", "Thêm tham số 'nvme_core.default_ps_max_latency_us=0' vào GRUB nếu SSD NVMe hay treo do ngủ sâu.")
-    add_advice("disk", "Kiểm tra phân vùng bằng fsck từ Live USB hoặc 'sudo touch /forcefsck' rồi khởi động lại.")
+gpu_total = counts_prev["gpu"] + counts_curr["gpu"]
+if gpu_total > 0:
+    score -= 14
+    add_issue(
+        "gpu", "warn", "GPU / Đồ họa",
+        f"Driver đồ họa báo {gpu_total:,} sự kiện lỗi/treo (GPU HANG/reset)",
+        last_crit_line.get("gpu", "i915/amdgpu/nvidia hang"),
+        "Thường gây đơ màn hình, chớp đen hoặc treo cứng giao diện trong khi máy vẫn chạy nền.",
+        "Thử tắt Hardware Acceleration trên trình duyệt/Zalo và kiểm tra bản Kernel hoặc driver GPU.",
+        "sudo journalctl -k -b -1 -b 0 --no-pager | grep -iE 'GPU HANG|i915|amdgpu|Xid|drm:.*error' | tail -n 20",
+    )
 
-if counts_prev["gpu"] + counts_curr["gpu"] > 0:
-    score -= 15
-    add_issue("gpu", "warn", f"Driver đồ họa (GPU) báo {counts_prev['gpu'] + counts_curr['gpu']} sự kiện treo/lỗi.")
-    add_advice("gpu", "Tắt tăng tốc phần cứng (Hardware Acceleration) trên trình duyệt/Zalo và thử kiểm tra bản Kernel/driver.")
-
-if counts_prev["kernel"] + counts_curr["kernel"] > 0:
-    score -= 25
-    add_issue("kernel", "crit", f"Phát hiện {counts_prev['kernel'] + counts_curr['kernel']} lỗi nghiêm trọng CPU/Phần cứng/Kernel (MCE/Lockup/Panic).")
-    add_advice("kernel", "Vệ sinh chân RAM, kiểm tra nguồn (PSU) và chạy MemTest86.")
+bus_total = counts_prev["bus"] + counts_curr["bus"]
+if bus_total > 0:
+    score -= 6
+    add_issue(
+        "bus", "warn", "PCIe / USB Bus",
+        f"Phát hiện {bus_total:,} lỗi giao tiếp PCIe/AER hoặc thiết bị USB",
+        last_crit_line.get("bus", "PCIe Bus Error / USB error"),
+        "Thiết bị USB/PCIe lỗi nguồn hoặc tiếp xúc đôi khi gây gián đoạn driver hoặc treo khi sleep/wake.",
+        "Rút thử thiết bị USB ngoài không cần thiết hoặc thêm tham số pcie_aspm=off nếu lỗi AER lặp liên tục.",
+        "sudo journalctl -k -b 0 --no-pager | grep -iE 'AER:|PCIe Bus Error|device not accepting' | tail -n 20",
+    )
 
 if crash_procs:
     score -= min(12, 3 * len(crash_procs))
-    for proc, cnt in crash_procs.most_common(6):
-        add_issue("crash", "warn", f"Tiến trình '{proc}' bị crash/segfault {cnt} lần.")
+    for proc, cnt in crash_procs.most_common(5):
         if proc == "wpscloudsvr" and has_wps_bin:
-            add_advice("crash", "Nếu không dùng WPS Cloud, có thể vô hiệu hóa: sudo chmod 000 /opt/kingsoft/wps-office/office6/wpscloudsvr")
+            add_issue(
+                "crash", "warn", "Crash ứng dụng",
+                f"Tiến trình nền WPS Cloud (wpscloudsvr) bị crash {cnt:,} lần",
+                "dumped core / segfault",
+                "Thường gây lỗi giật khựng hoặc ngốn CPU nền do tự crash lặp lại.",
+                "Nếu không dùng tính năng đám mây WPS, vô hiệu hóa file wpscloudsvr.",
+                "sudo chmod 000 /opt/kingsoft/wps-office/office6/wpscloudsvr",
+            )
+        else:
+            add_issue(
+                "crash", "warn", "Crash ứng dụng",
+                f"Tiến trình '{proc}' bị crash/segfault {cnt:,} lần",
+                "Phát hiện trong journalctl (dumped core / segfault at).",
+                "Nếu là tiến trình giao diện/desktop (gnome-shell, kwin, cinnamon...) có thể làm đứng màn hình.",
+                f"Xem chi tiết nguyên nhân crash của '{proc}' để cập nhật hoặc gỡ xung đột.",
+                f"coredumpctl list | tail -n 10 && sudo journalctl -b -1 -b 0 --no-pager | grep -i '{proc}' | tail -n 20",
+            )
 
 if failed_names:
-    score -= min(10, 4 * len(failed_names))
-    add_issue("other", "warn", f"Có {len(failed_names)} dịch vụ systemd đang lỗi: {', '.join(failed_names[:5])}.")
+    score -= min(8, 3 * len(failed_names))
+    if thermald_failed:
+        add_issue(
+            "other", "warn", "Dịch vụ systemd",
+            "Dịch vụ điều tiết nhiệt thermald.service đang ở trạng thái failed",
+            "systemctl --failed báo thermald.service lỗi.",
+            "Có thể làm CPU Intel không tự tối ưu tản nhiệt/hạ nhiệt kịp thời khi chạy nặng.",
+            "Xem lý do lỗi trong log; một số CPU/BIOS mới chạy DPTF hoặc tắt DPTF khiến thermald báo thoát.",
+            "sudo journalctl -u thermald.service -b --no-pager -n 30",
+        )
     if any("fwupd" in fn.lower() for fn in failed_names):
-        add_advice("other", "fwupd-refresh.service thường chỉ là lỗi tải cập nhật firmware nền (mạng/LVFS), ít khả năng gây đứng máy.")
-    add_advice("other", f"Xem chi tiết dịch vụ lỗi bằng: journalctl -u {failed_names[0]} -b --no-pager -n 40")
+        add_issue(
+            "other", "info", "Dịch vụ systemd",
+            "Dịch vụ cập nhật firmware fwupd-refresh.service đang báo failed",
+            "Thường do lỗi mạng, proxy hoặc máy chủ LVFS tạm không phản hồi.",
+            "Hầu như không gây đứng máy hay treo máy.",
+            "Có thể kiểm tra log hoặc bỏ qua nếu không cần tự cập nhật firmware nền.",
+            "sudo journalctl -u fwupd-refresh.service -b --no-pager -n 20",
+        )
+    other_failed = [fn for fn in failed_names if "thermald" not in fn.lower() and "fwupd" not in fn.lower()]
+    if other_failed:
+        add_issue(
+            "other", "warn", "Dịch vụ systemd",
+            f"Có {len(other_failed)} dịch vụ systemd khác đang lỗi: {', '.join(other_failed[:5])}",
+            "Lấy từ lệnh systemctl --failed.",
+            "Tùy dịch vụ có thể làm lỗi mạng, âm thanh hoặc khởi động chậm.",
+            f"Mở log của dịch vụ đầu tiên ({other_failed[0]}) để xác định nguyên nhân.",
+            f"sudo journalctl -u {other_failed[0]} -b --no-pager -n 30",
+        )
 
 if not journal_persist:
-    add_advice("other", "Bật lưu nhật ký bền vững để không mất log khi tắt nóng: sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald")
+    add_issue(
+        "other", "info", "Lưu log",
+        "Hệ thống chưa bật lưu nhật ký bền vững (/var/log/journal)",
+        "Không thấy thư mục /var/log/journal.",
+        "Khi máy treo phải tắt nóng, có thể mất log lần trước khiến khó truy vết lỗi.",
+        "Tạo thư mục lưu log bền vững trên ổ đĩa.",
+        "sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald",
+    )
 
-# Tạo dữ liệu biểu đồ lỗi (tách chi tiết top 5 nguồn lỗi "other")
+# Gom dữ liệu biểu đồ 2D thanh ngang cho nguồn lỗi
 err_items = []
-for cat_id in ("disk", "kernel", "gpu", "ram", "crash", "shutdown"):
+for cat_id in ("disk", "kernel", "ram", "gpu", "throttle", "crash", "shutdown", "bus"):
     p_cnt = counts_prev[cat_id]
     c_cnt = counts_curr[cat_id]
     if p_cnt + c_cnt > 0:
@@ -926,1334 +1374,840 @@ for i, u in enumerate(top_other_units):
 
 if other_misc_prev + other_misc_curr > 0:
     err_items.append({
-        "id": "other", "name": "Lỗi khác (nhỏ lẻ)", "prev": other_misc_prev,
-        "curr": other_misc_curr, "y": other_misc_prev + other_misc_curr, "color": "#64748b"
+        "id": "other", "name": "Log khác (nhỏ lẻ)", "prev": other_misc_prev,
+        "curr": other_misc_curr, "y": other_misc_prev + other_misc_curr, "color": "#475569"
     })
 
 err_items.sort(key=lambda x: x["y"], reverse=True)
 total_err_events = sum(x["y"] for x in err_items)
 for x in err_items:
-    x["pct"] = round(x["y"] / total_err_events * 100, 2) if total_err_events else 0.0
+    x["pct"] = round(x["y"] / total_err_events * 100.0, 2) if total_err_events else 0.0
 
-# Dữ liệu cột 3D "Sức khỏe" (phần cứng trực quan)
-health_bars = []
-for d in disks:
-    col = "#4ade80" if d["disk_score"] >= 85 else ("#facc15" if d["disk_score"] >= 60 else "#ff4d6d")
-    health_bars.append({
-        "name": f"{d['name']} Sức khỏe", "short": d["name"], "y": d["disk_score"], "unit": "%",
-        "detail": f"{d['model']} ({d['size']}) • Bad: {d['bad_total']} • SMART: {d['health_label']}",
-        "color": col, "cat": "disk"
-    })
-    if d["life_left"] is not None:
-        health_bars.append({
-            "name": f"{d['name']} Tuổi thọ", "short": f"{d['name']} Life", "y": d["life_left"], "unit": "%",
-            "detail": f"Tuổi thọ SSD còn ~{d['life_left']}% (đã dùng ~{d['used']}%)",
-            "color": "#a855f7" if d["life_left"] >= 30 else "#ff6b35", "cat": "disk"
-        })
-    elif d["is_nvme"] and d["spare"] is not None:
-        health_bars.append({
-            "name": f"{d['name']} Dự phòng", "short": f"{d['name']} Sp", "y": d["spare"], "unit": "%",
-            "detail": f"Vùng dự phòng NVMe (ngưỡng {d['spare_thresh']}%)",
-            "color": "#00f5d4" if d["spare"] > 25 else "#ff6b35", "cat": "disk"
-        })
-
-health_bars.append({
-    "name": "CPU đang tải", "short": "CPU", "y": min(100, round(cpu_usage)), "unit": "%",
-    "detail": f"{physical_cores} nhân / {logical_cpus} luồng • Load {load_str} • {cur_avg_mhz/1000:.2f} GHz",
-    "color": "#00f5d4" if cpu_usage < 70 else ("#facc15" if cpu_usage < 90 else "#ff4d6d"), "cat": "kernel"
-})
-if cpu_temp is not None:
-    health_bars.append({
-        "name": f"CPU Nhiệt ({cpu_temp_src})", "short": "CPU °C", "y": min(100, round(cpu_temp)), "unit": "°C",
-        "detail": f"Nhiệt độ CPU: {cpu_temp:.0f}°C ({cpu_temp_src})",
-        "color": "#4ade80" if cpu_temp < 70 else ("#facc15" if cpu_temp < 85 else "#ff4d6d"), "cat": "temp"
-    })
-elif max_temp > 0:
-    health_bars.append({
-        "name": f"Temp Max ({max_temp_src})", "short": "Temp °C", "y": min(100, round(max_temp)), "unit": "°C",
-        "detail": f"Nhiệt độ cao nhất: {max_temp:.0f}°C tại {max_temp_src}",
-        "color": "#4ade80" if max_temp < 70 else ("#facc15" if max_temp < 85 else "#ff4d6d"), "cat": "temp"
-    })
-
-health_bars.append({
-    "name": "RAM đang dùng", "short": "RAM", "y": min(100, round(ram_pct)), "unit": "%",
-    "detail": f"{ram_used_mb:,} / {ram_total_mb:,} MB (khả dụng {ram_avail_mb:,} MB)",
-    "color": "#38bdf8" if ram_pct < 80 else "#ff6b35", "cat": "ram"
-})
-health_bars.append({
-    "name": "Swap đang dùng", "short": "Swap", "y": min(100, round(swap_pct)), "unit": "%",
-    "detail": f"{swap_used_mb:,} / {swap_total_mb:,} MB",
-    "color": "#f472b6" if swap_total_mb >= 4096 else "#facc15", "cat": "ram"
-})
-health_bars = health_bars[:8]
+# Sắp xếp thẻ lỗi theo mức độ: crit -> warn -> info
+sev_rank = {"crit": 0, "warn": 1, "info": 2}
+issues.sort(key=lambda x: sev_rank.get(x["sev"], 9))
+cnt_crit = sum(1 for x in issues if x["sev"] == "crit")
+cnt_warn = sum(1 for x in issues if x["sev"] == "warn")
+cnt_info = sum(1 for x in issues if x["sev"] == "info")
 
 score = max(0, min(100, score))
-if score >= 85 and not has_critical_disk:
-    verdict = "ỔN ĐỊNH"
-    verdict_col = "#00f5d4"
-elif score >= 60 and not has_critical_disk:
-    verdict = "CẦN LƯU Ý"
-    verdict_col = "#facc15"
+if score >= 85 and not has_crit_disk and cnt_crit == 0:
+    overall_status, overall_verdict = "ok", "ỔN ĐỊNH"
+elif score >= 60 and not has_crit_disk:
+    overall_status, overall_verdict = "warn", "CẦN LƯU Ý"
 else:
-    verdict = "NGUY HIỂM"
-    verdict_col = "#ff4d6d"
+    overall_status, overall_verdict = "crit", "NGUY HIỂM"
+overall_col = color_for(overall_status)
 
-# ----------------- 7. IN TERMINAL (ĐỦ Ổ CỨNG -> CPU -> RAM -> Ý KIẾN) -----------------
+# ----------------- 7. IN TERMINAL -----------------
 print("")
-print("=" * 68)
-print(f"  BÁO CÁO PHẦN CỨNG & CHẨN ĐOÁN | Điểm: {score}/100 ({verdict}) | {now_str}")
-print("=" * 68)
-print("\033[1;36m[1] Ổ CỨNG & S.M.A.R.T:\033[0m")
+print("=" * 70)
+print(f"  KẾT LUẬN: {overall_verdict} ({score}/100) | Ổ cứng: {disk_overall_label} | RAM: {ram_verdict} | CPU: {cpu_verdict}")
+print("=" * 70)
+print("\033[1;36m[1] Ổ CỨNG:\033[0m")
 for d in disks:
-    col = "\033[1;32m" if d["health_status"] == "ok" and d["bad_total"] == 0 else ("\033[1;33m" if d["health_status"] == "unknown" else "\033[1;31m")
-    extra_parts = [f"POH={fmt_hours(d['poh'])}"]
-    if d["cycles"] is not None:
-        extra_parts.append(f"Cycles={d['cycles']:,}")
-    if d["life_left"] is not None:
-        extra_parts.append(f"Life={d['life_left']}%")
-    if d["written_str"]:
-        extra_parts.append(f"Written={d['written_str']}")
-    if d["temp"] is not None:
-        extra_parts.append(f"Temp={d['temp']}°C")
-    print(f" • {d['dev']} ({d['model']} - {d['size']} - {d['kind']}): {col}{d['health_label']}\033[0m | Bad={d['bad_total']} | {' | '.join(extra_parts)}")
+    col = "\033[1;32m" if d["disk_status"] == "ok" else ("\033[1;33m" if d["disk_status"] == "warn" else "\033[1;31m")
+    t_s = f"{d['temp']}°C" if d["temp"] is not None else "N/A"
+    print(f" • {d['dev']} ({d['model']} - {d['size']} - {d['kind']}): {col}{d['health_label']}\033[0m | Bad={d['bad_total']} | POH={fmt_hours(d['poh'])} | Temp={t_s}")
+print(f"\033[1;36m[2] RAM:\033[0m {ram_verdict} | {ram_used_mb:,}/{ram_total_mb:,} MB ({ram_pct:.1f}%) | Swap: {swap_used_mb:,}/{swap_total_mb:,} MB | {ram_hw_short} | earlyoom: {'Bật' if earlyoom_active else 'Tắt'}")
+print(f"\033[1;36m[3] CPU:\033[0m {cpu_verdict} | {cpu_model} ({physical_cores}C/{logical_cpus}T) | {cpu_usage:.1f}% (iowait {cpu_iow_pct:.1f}%) | Load: {load_str} | Temp: {cpu_temp_disp} | Max: {max_temp:.0f}°C ({max_temp_src})")
+print(f"\033[1;36m[4] LỖI ĐỘNG & TREO MÁY ({len(issues)} mục, {total_err_events:,} dòng log lỗi):\033[0m")
+if not issues:
+    print("  \033[1;32m✔ Chưa phát hiện bad sector, quá tải hay lỗi gây treo máy.\033[0m")
+for idx, it in enumerate(issues, 1):
+    scol = "\033[1;31m" if it["sev"] == "crit" else ("\033[1;33m" if it["sev"] == "warn" else "\033[1;36m")
+    print(f"  {idx}. {scol}[{it['tag']}]\033[0m {it['title']}")
+    print(f"     -> Nên làm: {it['action']}")
 
-print(f"\n\033[1;36m[2] CPU:\033[0m {cpu_model}")
-freq_txt = f"{cur_avg_mhz/1000:.2f} GHz" + (f" / Max {max_mhz/1000:.2f} GHz" if max_mhz else "")
-print(f" • {physical_cores} nhân / {logical_cpus} luồng | Tải: {cpu_usage:.1f}% | Xung: {freq_txt} | Load: {load_str} | Temp: {f'{cpu_temp:.0f}°C' if cpu_temp is not None else 'N/A'} | Gov: {cpu_gov}")
-
-print(f"\n\033[1;36m[3] RAM & SWAP:\033[0m")
-print(f" • RAM: {ram_used_mb:,} / {ram_total_mb:,} MB ({ram_pct:.1f}%) | Khả dụng: {ram_avail_mb:,} MB | Cache: {ram_cache_mb:,} MB | {ram_summary_hw}")
-for s in ram_sticks:
-    print(f"   - {s['locator']}: {s['size']} {s['type']} @ {s['speed']} ({s['mfr']} / {s['part']})")
-print(f" • Swap: {swap_used_mb:,} / {swap_total_mb:,} MB ({swap_pct:.1f}%) | earlyoom: {'Bật' if earlyoom_active else 'Tắt'}")
-
-print(f"\n\033[1;36m[4] NHẬT KÝ LỖI:\033[0m Tổng {total_err_events:,} sự kiện | Dịch vụ lỗi: {', '.join(failed_names) if failed_names else '0'}")
-if err_items:
-    print(" • Phân nhóm: " + ", ".join(f"{x['name']} ({x['y']})" for x in err_items[:6]))
-
-print("\n\033[1;31m[5] NGUYÊN NHÂN PHÁT HIỆN:\033[0m")
-if issues:
-    for i, it in enumerate(issues, 1):
-        print(f"  {i}. {it['title']}")
-else:
-    print("  \033[1;32m✔ Không phát hiện bad sector hay lỗi nghiêm trọng.\033[0m")
-if advices:
-    print("\n\033[1;33m★ Ý KIẾN & ĐỀ XUẤT XỬ LÝ:\033[0m")
-    for a in advices:
-        print(f"  -> {a['text']}")
-
-# Chuỗi copy plain-text (đủ thông tin Ổ cứng -> CPU -> RAM -> Ý kiến)
+# Chuỗi copy plain-text
 copy_lines = [
-    f"BÁO CÁO PHẦN CỨNG & CHẨN ĐOÁN ({now_str})",
+    f"BÁO CÁO SYSDIAG 2D ({now_str})",
     f"Máy: {hostname} | OS: {os_name} | Kernel: {kernel} ({arch}) | Uptime: {uptime_str}",
-    f"Điểm sức khỏe: {score}/100 ({verdict}) | Nhiệt độ max: {max_temp:.0f}°C ({max_temp_src})",
+    f"Tổng thể: {score}/100 ({overall_verdict}) | Ổ cứng: {disk_overall_label} | RAM: {ram_verdict} | CPU: {cpu_verdict}",
     "",
     "1. Ổ CỨNG & S.M.A.R.T:",
 ]
 for d in disks:
-    detail = f"SMART {d['health_label']}, Bad={d['bad_total']}"
-    if not d["is_nvme"]:
-        detail += f" (R:{d['realloc']} P:{d['pending']} U:{d['uncorr']} CRC:{d['crc']})"
-    else:
-        detail += f" (Spare:{d['spare']}%, Used:{d['used']}%)"
-    if d["poh"] is not None:
-        detail += f", POH={d['poh']:,}h"
-    if d["life_left"] is not None:
-        detail += f", Life={d['life_left']}%"
-    if d["written_str"]:
-        detail += f", Written={d['written_str']}"
-    if d["temp"] is not None:
-        detail += f", {d['temp']}°C"
-    copy_lines.append(f"- {d['dev']} ({d['model']} - {d['size']} - {d['kind']}): {detail}")
+    t_s = f"{d['temp']}°C" if d["temp"] is not None else "N/A"
+    extra = f"Spare:{d['spare']}%, Used:{d['used']}%" if d["is_nvme"] else f"R:{d['realloc']} P:{d['pending']} U:{d['uncorr']} CRC:{d['crc']}"
+    copy_lines.append(f"- {d['dev']} ({d['model']} - {d['size']} - {d['kind']}): SMART {d['health_label']}, Bad={d['bad_total']} ({extra}), POH={fmt_hours(d['poh'])}, Temp={t_s}")
     for pt in d["parts"]:
         copy_lines.append(f"  + {pt['mount']} ({pt['fs']}, {pt['fstype']}): {fmt_bytes(pt['used_b'])} / {fmt_bytes(pt['total_b'])} ({pt['used_pct']:.1f}%)")
-
+freq_disp = f"{cur_avg_mhz/1000:.2f}" + (f" / {max_mhz/1000:.2f} GHz" if max_mhz else " GHz")
 copy_lines += [
     "",
-    "2. CPU:",
-    f"- {cpu_model} ({physical_cores} nhân / {logical_cpus} luồng, L3: {l3_cache})",
-    f"- Tải: {cpu_usage:.1f}% | Xung: {freq_txt} | Load: {load_str} | Temp: {f'{cpu_temp:.0f}°C' if cpu_temp is not None else 'N/A'} | Gov: {cpu_gov}",
+    f"2. RAM & SWAP — {ram_verdict}:",
+    f"- RAM: {ram_used_mb:,} / {ram_total_mb:,} MB ({ram_pct:.1f}%) | Khả dụng: {ram_avail_mb:,} MB | Cache: {ram_cache_mb:,} MB | {ram_hw_short}",
+    f"- Swap: {swap_used_mb:,} / {swap_total_mb:,} MB ({swap_pct:.1f}%) | earlyoom: {'Bật' if earlyoom_active else 'Tắt'} | PSI mem10: {psi_mem['some10']:.1f}%",
     "",
-    "3. RAM & SWAP:",
-    f"- RAM: {ram_used_mb:,} / {ram_total_mb:,} MB ({ram_pct:.1f}%) | Khả dụng: {ram_avail_mb:,} MB | Cache: {ram_cache_mb:,} MB | {ram_summary_hw}",
-]
-for s in ram_sticks:
-    copy_lines.append(f"  + {s['locator']}: {s['size']} {s['type']} @ {s['speed']} ({s['mfr']} / {s['part']})")
-copy_lines.append(f"- Swap: {swap_used_mb:,} / {swap_total_mb:,} MB ({swap_pct:.1f}%) | earlyoom: {'Bật' if earlyoom_active else 'Tắt'}")
-copy_lines += [
+    f"3. CPU & NHIỆT ĐỘ — {cpu_verdict}:",
+    f"- {cpu_model} ({physical_cores}C/{logical_cpus}T, L3: {l3_cache})",
+    f"- Tải: {cpu_usage:.1f}% (User {cpu_user_pct:.1f}%, Sys {cpu_sys_pct:.1f}%, IOwait {cpu_iow_pct:.1f}%) | Load: {load_str} | Xung: {freq_disp} | Temp CPU: {cpu_temp_disp} | Max: {max_temp:.0f}°C ({max_temp_src})",
     "",
-    f"4. NGUYÊN NHÂN PHÁT HIỆN ({len(issues)}):",
+    f"4. PHÂN TÍCH LỖI ({len(issues)} mục | {total_err_events:,} dòng log lỗi):",
 ]
-if issues:
-    for it in issues:
-        copy_lines.append(f"- {it['title']}")
-else:
-    copy_lines.append("- Không phát hiện lỗi phần cứng hay lỗi nghiêm trọng.")
-if advices:
-    copy_lines += ["", "5. Ý KIẾN & ĐỀ XUẤT XỬ LÝ:"]
-    for a in advices:
-        copy_lines.append(f"- {a['text']}")
+for it in issues:
+    copy_lines.append(f"- [{it['sev'].upper()} | {it['tag']}] {it['title']}")
+    copy_lines.append(f"  Nên làm: {it['action']}")
+    if it["cmd"]:
+        copy_lines.append(f"  Lệnh: {it['cmd']}")
 copy_text = "\n".join(copy_lines)
 
-# ----------------- 8. DỰNG HTML GIAO DIỆN 3D -----------------
-if err_items:
-    bar_segments = "".join(
-        f'<div class="seg" data-cat="{html.escape(x["id"])}" style="width:{max(x["pct"], 1.0)}%;background:{x["color"]}" '
-        f'title="{html.escape(x["name"])}: {x["y"]:,} ({fmt_pct(x["pct"])})"></div>'
-        for x in err_items
-    )
-else:
-    bar_segments = '<div class="seg" style="width:100%;background:#00f5d4" title="Hệ thống ổn định: 0 sự cố lỗi"></div>'
-
-disk_rows_overview = []
-disk_rows_deep = []
+# ----------------- 8. DỰNG GIAO DIỆN 2D COMPACT HTML -----------------
+disk_cards_html = []
 for d in disks:
-    bcls = "ok" if (d["health_status"] == "ok" and d["bad_total"] == 0) else ("warn" if d["health_status"] == "unknown" else "crit")
-    sub_parts = [f'{d["model"]} • {d["size"]} ({d["kind"]})']
-    meta_bits = []
-    if d["poh"] is not None:
-        meta_bits.append(f'POH: {d["poh"]:,}h')
-    if d["cycles"] is not None:
-        meta_bits.append(f'{d["cycles"]:,} lần bật')
-    if d["life_left"] is not None:
-        meta_bits.append(f'Life ~{d["life_left"]}%')
-    if d["written_str"]:
-        meta_bits.append(f'Ghi {d["written_str"]}')
-    if d["temp"] is not None:
-        meta_bits.append(f'{d["temp"]}°C')
+    col = color_for(d["disk_status"])
+    ring = svg_ring(d["disk_score"], col, f"{d['disk_score']}", "điểm", size=54, stroke=6)
+    bcls = badge_cls(d["disk_status"])
+    cycles_txt = f"{d['cycles']:,}" if d["cycles"] is not None else "N/A"
+    temp_txt = f"{d['temp']}°C" if d["temp"] is not None else "N/A"
+    life_txt = f"~{d['life_left']}%" if d["life_left"] is not None else "N/A"
+    rw_txt = f"{d['written_str'] or 'N/A'} / {d['read_str'] or 'N/A'}"
 
-    stat_col = f'Bad: <b>{d["bad_total"]}</b>'
-    if not d["is_nvme"]:
-        if d["crc"] > 0:
-            stat_col += f' <span class="warn-txt">CRC:{d["crc"]}</span>'
-        stat_sub = f'R:{d["realloc"]} P:{d["pending"]} U:{d["uncorr"]}'
+    if d["is_nvme"]:
+        sp_txt = f"{d['spare']}%" if d["spare"] is not None else "N/A"
+        us_txt = f"{d['used']}%" if d["used"] is not None else "N/A"
+        bad_detail = f"Media Err: {d['bad_total']} • ErrLog: {d['err_log']} • Unsafe: {d['unsafe_shutdowns']}"
+        attr_extra_k, attr_extra_v = "Spare / Hao mòn", f"{sp_txt} / {us_txt}"
     else:
-        stat_sub = f'Sp {d["spare"] if d["spare"] is not None else "N/A"}% • Mòn {d["used"] if d["used"] is not None else "N/A"}%'
-    if d["temp"] is not None:
-        stat_sub += f' • {d["temp"]}°C'
+        bad_detail = f"Bad: {d['bad_total']} (R:{d['realloc']} P:{d['pending']} U:{d['uncorr']} • Rep:{d['reported_uncorr']} • CRC:{d['crc']})"
+        attr_extra_k, attr_extra_v = "Tuổi thọ SSD", life_txt
 
-    if d["parts"]:
-        top_pt = sorted(d["parts"], key=lambda x: 0 if x["mount"] == "/" else (1 if x["mount"] == "/home" else 2))[0]
-        pt_note = f'{top_pt["mount"]}: {fmt_bytes(top_pt["used_b"])}/{fmt_bytes(top_pt["total_b"])} ({top_pt["used_pct"]:.0f}%)'
-        meta_bits.append(pt_note)
+    part_bars = []
+    for pt in d["parts"][:4]:
+        pcol = "#ef4444" if pt["used_pct"] >= 95 else ("#eab308" if pt["used_pct"] >= 85 else "#38bdf8")
+        part_bars.append(
+            f'<div class="mini-bar-wrap">'
+            f'<div class="mini-bar-lbl"><code>{html.escape(pt["mount"])}</code> '
+            f'<span class="muted">({html.escape(pt["fstype"])})</span>'
+            f'<span class="right">{fmt_bytes(pt["used_b"])} / {fmt_bytes(pt["total_b"])} (<b>{pt["used_pct"]:.0f}%</b>)</span></div>'
+            f'<div class="bar-track thin"><div class="bar-fill" style="width:{min(100, pt["used_pct"]):.1f}%;background:{pcol}"></div></div>'
+            f'</div>'
+        )
 
-    disk_rows_overview.append(
-        f'<tr data-cat="disk">'
-        f'<td><b>{html.escape(d["dev"])}</b><div class="sub">{html.escape(" • ".join(sub_parts))}</div>'
-        f'<div class="sub accent-sub">{html.escape(" • ".join(meta_bits))}</div></td>'
-        f'<td class="mid"><span class="badge {bcls}">{html.escape(d["health_label"])}</span></td>'
-        f'<td class="num">{stat_col}<div class="sub">{html.escape(stat_sub)}</div></td>'
-        f'</tr>'
-    )
-
-    disk_rows_deep.append(
-        f'<div class="hw-card">'
-        f'<div class="hw-title"><span>{html.escape(d["dev"])} — {html.escape(d["model"])}</span>'
-        f'<span class="badge {bcls}">{html.escape(d["health_label"])}</span></div>'
-        f'<div class="hw-grid">'
-        f'<div><span>Dung lượng / Loại</span><b>{html.escape(d["size"])} ({html.escape(d["kind"])})</b></div>'
+    disk_cards_html.append(
+        f'<div class="disk-item">'
+        f'<div class="disk-top">{ring}'
+        f'<div class="disk-head-info">'
+        f'<div class="disk-title-row"><b>{html.escape(d["dev"])}</b> '
+        f'<span class="muted">{html.escape(d["size"])} • {html.escape(d["kind"])}</span>'
+        f'<span class="badge {bcls} ml-auto">{html.escape(d["health_label"])}</span></div>'
+        f'<div class="disk-model">{html.escape(d["model"])}</div>'
+        f'<div class="bad-line">{html.escape(bad_detail)}</div>'
+        f'</div></div>'
+        f'<div class="kv-grid cols4">'
+        f'<div><span>Giờ chạy / Bật</span><b>{html.escape(fmt_hours(d["poh"]))} / {cycles_txt}</b></div>'
+        f'<div><span>Nhiệt độ</span><b>{temp_txt}</b></div>'
+        f'<div><span>{html.escape(attr_extra_k)}</span><b>{html.escape(attr_extra_v)}</b></div>'
+        f'<div><span>Ghi / Đọc</span><b>{html.escape(rw_txt)}</b></div>'
         f'<div><span>Serial</span><b>{html.escape(d["serial"])}</b></div>'
         f'<div><span>Firmware</span><b>{html.escape(d["firmware"])}</b></div>'
         f'<div><span>Giao tiếp</span><b>{html.escape(d["iface"])}</b></div>'
-        f'<div><span>Giờ chạy / Lần bật</span><b>{html.escape(fmt_hours(d["poh"]))} / {f"{d[\"cycles\"]:,}" if d["cycles"] is not None else "N/A"}</b></div>'
-        f'<div><span>Nhiệt độ ổ</span><b>{f"{d[\"temp\"]}°C" if d["temp"] is not None else "N/A"}</b></div>'
-        f'<div><span>Đã ghi / Đã đọc</span><b>{html.escape(d["written_str"] or "N/A")} / {html.escape(d["read_str"] or "N/A")}</b></div>'
-        f'<div><span>Tuổi thọ / Bad</span><b>{f"~{d[\"life_left\"]}%" if d["life_left"] is not None else "N/A"} • Bad: {d["bad_total"]}</b></div>'
-        f'</div></div>'
+        f'<div><span>Self-test</span><b>{html.escape(d["selftest"])}</b></div>'
+        f'</div>'
+        f'{"".join(part_bars)}'
+        f'</div>'
     )
 
-part_rows_html = [
-    f'<tr><td><code>{html.escape(pt["mount"])}</code><div class="sub">{html.escape(pt["fs"])} ({html.escape(pt["fstype"])})</div></td>'
-    f'<td class="num">{fmt_bytes(pt["used_b"])} / {fmt_bytes(pt["total_b"])}</td>'
-    f'<td class="num {"warn-txt" if pt["used_pct"]>=85 else "pct"}">{pt["used_pct"]:.1f}%</td></tr>'
-    for pt in partitions
-]
+disk_card_body = "".join(disk_cards_html) or '<div class="empty-msg">Không tìm thấy ổ đĩa vật lý.</div>'
 
-ram_stick_rows_html = [
-    f'<tr><td><b>{html.escape(s["locator"])}</b><div class="sub">{html.escape(s["mfr"])} • {html.escape(s["part"])}</div></td>'
-    f'<td class="mid">{html.escape(s["type"])}</td>'
-    f'<td class="num"><b>{html.escape(s["size"])}</b><div class="sub">{html.escape(s["speed"])}</div></td></tr>'
-    for s in ram_sticks
-]
+# RAM visual & specs
+ram_col = color_for(ram_status)
+ram_ring = svg_ring(ram_pct, ram_col, f"{ram_pct:.0f}%", "dùng", size=66, stroke=7)
+ram_bar = (
+    f'<div class="bar-track">'
+    f'<div class="bar-seg" style="width:{ram_pct:.1f}%;background:{ram_col}" title="Đang dùng: {ram_used_mb:,} MB ({ram_pct:.1f}%)"></div>'
+    f'<div class="bar-seg" style="width:{ram_reclaim_pct:.1f}%;background:#818cf8" title="Cache/Buffer thu hồi: {fmt_bytes(ram_reclaim_kb*1024)}"></div>'
+    f'</div>'
+    f'<div class="bar-legend">'
+    f'<span><i style="background:{ram_col}"></i>Dùng {ram_used_mb:,} MB</span>'
+    f'<span><i style="background:#818cf8"></i>Cache {ram_cache_mb:,} MB</span>'
+    f'<span><i style="background:rgba(255,255,255,0.18)"></i>Khả dụng {ram_avail_mb:,} MB</span>'
+    f'</div>'
+)
+psi_mem_str = f"{psi_mem['some10']:.1f}% / {psi_mem['full10']:.1f}%" if psi_mem["ok"] else "N/A"
+ram_grid = (
+    f'<div class="kv-grid cols2">'
+    f'<div><span>Tổng / Slab</span><b>{ram_total_mb:,} MB ({ram_total_gb}G) • {ram_slab_mb:,} MB</b></div>'
+    f'<div><span>Cấu hình khe</span><b>{html.escape(ram_hw_short)}</b></div>'
+    f'<div><span>Swap / earlyoom</span><b>{swap_used_mb:,}/{swap_total_mb:,} MB • {"Bật" if earlyoom_active else "Tắt"}</b></div>'
+    f'<div><span>PSI Mem (10s) / OOM</span><b>{psi_mem_str} • {oom_total}</b></div>'
+    f'</div>'
+)
+if ram_sticks:
+    ram_sticks_html = "".join(
+        f'<div class="chip-line"><b>{html.escape(s["locator"])}</b> {html.escape(s["size"])} {html.escape(s["type"])} @ {html.escape(s["speed"])} <span class="muted">({html.escape(s["mfr"])})</span></div>'
+        for s in ram_sticks[:4]
+    )
+else:
+    ram_sticks_html = '<div class="muted xs">Không đọc được chi tiết thanh RAM qua DMI.</div>'
 
-swap_rows_str = ", ".join(f'{os.path.basename(sw["name"])} ({sw["type"]}, {fmt_bytes(sw["size_b"])})' for sw in swap_devs) or f"{swap_total_mb:,} MB"
-
-sensor_rows_html = [
-    f'<tr><td>{html.escape(t["label"])}</td><td class="num {"crit-txt" if t["temp"]>=85 else ("warn-txt" if t["temp"]>=75 else "pct")}">{t["temp"]:.1f}°C</td></tr>'
-    for t in sorted(raw_temps, key=lambda x: x["temp"], reverse=True)[:14]
-]
-
-top_cpu_rows = [
-    f'<tr><td><code>{html.escape(p["cmd"])}</code></td><td class="num pct">{p["cpu"]}%</td><td class="num">{p["mem"]}%</td></tr>'
-    for p in top_cpu
-]
-top_ram_rows = [
-    f'<tr><td><code>{html.escape(p["cmd"])}</code></td><td class="num pct">{fmt_bytes(p["rss_kb"]*1024)}</td><td class="num">{p["mem"]}%</td></tr>'
+top_ram_html = "".join(
+    f'<li><code>{html.escape(p["cmd"])}</code><span>{fmt_bytes(p["rss_kb"]*1024)} ({p["mem"]}%)</span></li>'
     for p in top_ram
-]
+) or '<li class="muted">N/A</li>'
 
-issue_rows_html = []
+# CPU visual & specs
+cpu_col = color_for(cpu_status)
+cpu_ring = svg_ring(cpu_usage, cpu_col, f"{cpu_usage:.0f}%", "CPU", size=66, stroke=7)
+cpu_bar = (
+    f'<div class="bar-track">'
+    f'<div class="bar-seg" style="width:{cpu_user_pct:.1f}%;background:#00d4b8" title="User: {cpu_user_pct:.1f}%"></div>'
+    f'<div class="bar-seg" style="width:{cpu_sys_pct:.1f}%;background:#a855f7" title="System/IRQ: {cpu_sys_pct:.1f}%"></div>'
+    f'<div class="bar-seg" style="width:{cpu_iow_pct:.1f}%;background:#f97316" title="I/O Wait: {cpu_iow_pct:.1f}%"></div>'
+    f'</div>'
+    f'<div class="bar-legend">'
+    f'<span><i style="background:#00d4b8"></i>User {cpu_user_pct:.1f}%</span>'
+    f'<span><i style="background:#a855f7"></i>Sys {cpu_sys_pct:.1f}%</span>'
+    f'<span><i style="background:#f97316"></i>IOwait {cpu_iow_pct:.1f}%</span>'
+    f'<span><i style="background:rgba(255,255,255,0.18)"></i>Idle {cpu_idle_pct:.1f}%</span>'
+    f'</div>'
+)
+psi_cpu_str = f"CPU {psi_cpu['some10']:.1f}% • IO {psi_io['some10']:.1f}%" if (psi_cpu["ok"] or psi_io["ok"]) else "N/A"
+cpu_temp_cls = "crit-txt" if (cpu_temp or 0) >= 85 else ("warn-txt" if (cpu_temp or 0) >= 75 else "ok-txt")
+max_temp_cls = "crit-txt" if max_temp >= 85 else ("warn-txt" if max_temp >= 75 else "ok-txt")
+throttle_str = f"{pkg_throttle:,}" if pkg_throttle > 0 else ("Log " + str(throttle_log) if throttle_log > 0 else "0")
+
+cpu_grid = (
+    f'<div class="cpu-name">{html.escape(cpu_model)}</div>'
+    f'<div class="kv-grid cols2">'
+    f'<div><span>Nhân / Luồng / L3</span><b>{physical_cores}C / {logical_cpus}T • {html.escape(l3_cache)}</b></div>'
+    f'<div><span>Load Avg (1/5/15)</span><b>{html.escape(load_str)}</b></div>'
+    f'<div><span>Xung TB / Max / Gov</span><b>{html.escape(freq_disp)} • {html.escape(cpu_gov)}</b></div>'
+    f'<div><span>Temp CPU / Max</span><b class="{cpu_temp_cls}">{cpu_temp_disp}</b> / <b class="{max_temp_cls}">{max_temp:.0f}°C</b> <span class="muted">({html.escape(max_temp_src)})</span></div>'
+    f'<div><span>PSI (10s)</span><b>{html.escape(psi_cpu_str)}</b></div>'
+    f'<div><span>Hạ xung nhiệt</span><b>{html.escape(throttle_str)}</b></div>'
+    f'</div>'
+)
+top_cpu_html = "".join(
+    f'<li><code>{html.escape(p["cmd"])}</code><span>{p["cpu"]}%</span></li>'
+    for p in top_cpu
+) or '<li class="muted">N/A</li>'
+
+# Issue cards
+sev_label_map = {"crit": "NGUY HIỂM", "warn": "CẢNH BÁO", "info": "THÔNG TIN"}
+issue_cards = []
 for it in issues:
-    cat = it["cat"]
-    col = "#38bdf8" if it["sev"] == "info" else META.get(cat, ("Khác", "#38bdf8"))[1]
-    issue_rows_html.append(
-        f'<div class="item-row" data-cat="{html.escape(cat)}">'
-        f'<span class="dot" style="background:{col};color:{col}"></span>'
-        f'<span>{html.escape(it["title"])}</span></div>'
+    sev = it["sev"]
+    cmd_html = ""
+    if it["cmd"]:
+        cmd_html = (
+            f'<div class="cmd-row"><code>{html.escape(it["cmd"])}</code>'
+            f'<button type="button" class="mini-copy" data-cmd="{html.escape(it["cmd"], quote=True)}">Chép</button></div>'
+        )
+    issue_cards.append(
+        f'<div class="issue-card {sev}" data-sev="{sev}" data-cat="{html.escape(it["cat"])}">'
+        f'<div class="issue-top">'
+        f'<span class="badge {badge_cls("crit" if sev=="crit" else ("warn" if sev=="warn" else "info"))}">{sev_label_map[sev]}</span>'
+        f'<span class="issue-tag">{html.escape(it["tag"])}</span>'
+        f'</div>'
+        f'<div class="issue-title">{html.escape(it["title"])}</div>'
+        f'<div class="issue-line"><b>Bằng chứng:</b> {html.escape(it["evidence"])}</div>'
+        f'<div class="issue-line"><b>Ảnh hưởng:</b> {html.escape(it["impact"])}</div>'
+        f'<div class="issue-line adv"><b>Nên làm:</b> {html.escape(it["action"])}</div>'
+        f'{cmd_html}'
+        f'</div>'
     )
-if not issue_rows_html:
-    issue_rows_html.append('<div class="item-row ok-box">✔ Không phát hiện bad sector hay lỗi nghiêm trọng trong nhật ký.</div>')
+if not issue_cards:
+    issue_cards.append('<div class="ok-banner">✔ Chưa phát hiện bad sector, quá tải RAM/CPU hay lỗi nghiêm trọng gây treo máy trong các nhật ký đã quét.</div>')
 
-advice_rows_html = [
-    f'<div class="item-row adv" data-cat="{html.escape(a["cat"])}"><span>➜</span><span>{html.escape(a["text"])}</span></div>'
-    for a in advices
-]
+# 2D error stacked bar + horizontal bar rows
+if err_items:
+    err_stack_bar = "".join(
+        f'<div class="bar-seg err-link" data-filter-cat="{html.escape(x["id"])}" '
+        f'style="width:{max(x["pct"], 1.5):.2f}%;background:{x["color"]}" '
+        f'title="{html.escape(x["name"])}: {x["y"]:,} ({fmt_pct(x["pct"])})"></div>'
+        for x in err_items
+    )
+    max_err_y = max(x["y"] for x in err_items) or 1
+    err_rows_2d = []
+    for x in err_items:
+        w_pct = max(3.0, x["y"] / max_err_y * 100.0)
+        err_rows_2d.append(
+            f'<div class="err-bar-row err-link" data-filter-cat="{html.escape(x["id"])}" title="Bấm để lọc log của mục này">'
+            f'<div class="eb-meta"><span class="eb-name"><i class="dot" style="background:{x["color"]}"></i>{html.escape(x["name"])}</span>'
+            f'<span class="eb-cnt"><b>{x["y"]:,}</b> <span class="muted">(-1: {x["prev"]} | 0: {x["curr"]})</span> <span class="pct-txt">{fmt_pct(x["pct"])}</span></span></div>'
+            f'<div class="bar-track thin"><div class="bar-fill" style="width:{w_pct:.1f}%;background:{x["color"]}"></div></div>'
+            f'</div>'
+        )
+    err_rows_html = "".join(err_rows_2d)
+else:
+    err_stack_bar = '<div class="bar-seg" style="width:100%;background:#22c55e" title="0 sự kiện lỗi"></div>'
+    err_rows_html = '<div class="empty-msg ok-txt">Không ghi nhận dòng lỗi nghiêm trọng nào.</div>'
 
-err_table_html = [
-    f'<tr data-cat="{html.escape(x["id"])}">'
-    f'<td><span class="dot" style="background:{x["color"]};color:{x["color"]}"></span>{html.escape(x["name"])}</td>'
-    f'<td class="num">{x["prev"]:,}</td><td class="num">{x["curr"]:,}</td>'
-    f'<td class="num pct">{fmt_pct(x["pct"])}</td></tr>'
-    for x in err_items
-]
+boot_state_txt = "Không có log" if not has_prev else ("Tắt nóng!" if abnormal_shutdown else "Tắt sạch")
+boot_state_cls = "crit-txt" if abnormal_shutdown else ("warn-txt" if not has_prev else "ok-txt")
+fail_txt = ", ".join(failed_names[:3]) + (f" (+{len(failed_names)-3})" if len(failed_names) > 3 else "") if failed_names else "0 lỗi"
+boot_chips = (
+    f'<div class="mini-chip"><span>Phiên trước (-b -1)</span><b class="{boot_state_cls}">{boot_state_txt}</b></div>'
+    f'<div class="mini-chip"><span>Dịch vụ systemd lỗi</span><b class="{"warn-txt" if failed_names else "ok-txt"}">{html.escape(fail_txt)}</b></div>'
+    f'<div class="mini-chip"><span>Lưu log bền vững</span><b class="{"ok-txt" if journal_persist else "warn-txt"}">{"Có" if journal_persist else "Chưa bật"}</b></div>'
+)
 
-crash_table_html = [
-    f'<tr><td><code>{html.escape(p)}</code></td><td class="num pct">{c:,}</td></tr>'
-    for p, c in crash_procs.most_common(10)
-]
+crash_section = ""
+if crash_procs:
+    c_rows = "".join(f'<tr><td><code>{html.escape(p)}</code></td><td class="num pct-txt">{c:,}</td></tr>' for p, c in crash_procs.most_common(8))
+    crash_section = (
+        '<div class="sub-box"><div class="sub-title">Tiến trình crash / segfault</div>'
+        f'<table class="compact-tbl"><thead><tr><th>Tiến trình</th><th class="num">Số lần</th></tr></thead><tbody>{c_rows}</tbody></table></div>'
+    )
 
-# Gán màu cho dòng log
+# Log filters & lines
 color_map = {x["id"]: x["color"] for x in err_items}
+log_filter_btns = ['<button type="button" class="pill-btn active" data-logcat="all">Tất cả</button>']
+for x in err_items[:7]:
+    short_nm = x["name"].replace("Log: ", "").replace(" (nhỏ lẻ)", "")[:14]
+    log_filter_btns.append(f'<button type="button" class="pill-btn" data-logcat="{html.escape(x["id"])}">{html.escape(short_nm)}</button>')
+
 log_lines_html = []
 for sl in sample_logs:
     col = color_map.get(sl["cat"], META.get(sl["cat"], ("", "#38bdf8"))[1])
     log_lines_html.append(
-        f'<div class="log-ln" data-cat="{html.escape(sl["cat"])}">'
-        f'<span class="log-tag" style="border-color:{col};color:{col}">{html.escape(sl["src"])}</span> '
+        f'<div class="log-ln" data-logcat="{html.escape(sl["cat"])}">'
+        f'<span class="log-tag" style="border-color:{col};color:{col}">{html.escape(sl["src"])}</span>'
         f'{html.escape(sl["line"])}</div>'
     )
 
-# Build CPU/RAM chips for overview
-freq_short = f"{cur_avg_mhz/1000:.2f}" + (f" / {max_mhz/1000:.2f} GHz" if max_mhz else " GHz")
-cpu_temp_str = f"{cpu_temp:.0f}°C" if cpu_temp is not None else "N/A"
-cpu_temp_cls = "crit-txt" if (cpu_temp or 0) >= 85 else ("warn-txt" if (cpu_temp or 0) >= 75 else "ok-txt")
-ram_hw_short = f"{len(ram_sticks)}/{ram_slots_total} khe" if ram_sticks else "Không rõ DMI"
-if ram_sticks:
-    ts = sorted({s["type"] for s in ram_sticks})
-    sp = sorted({s["speed"] for s in ram_sticks if s["speed"] != "N/A"})
-    ram_hw_short += f" • {'/'.join(ts)}" + (f" @ {'/'.join(sp)}" if sp else "")
+# Sensors, partitions & swap table
+sensor_rows = []
+for t in sorted(raw_temps, key=lambda x: x["temp"], reverse=True):
+    tc = "#ef4444" if t["temp"] >= 85 else ("#eab308" if t["temp"] >= 75 else "#22c55e")
+    w = max(5.0, min(100.0, t["temp"]))
+    sensor_rows.append(
+        f'<tr><td>{html.escape(t["label"])}</td>'
+        f'<td style="width:90px"><div class="bar-track thin"><div class="bar-fill" style="width:{w:.0f}%;background:{tc}"></div></div></td>'
+        f'<td class="num" style="color:{tc};font-weight:700">{t["temp"]:.1f}°C</td></tr>'
+    )
+part_rows_all = [
+    f'<tr><td><code>{html.escape(pt["mount"])}</code> <span class="muted">{html.escape(pt["fs"])}</span></td>'
+    f'<td class="num">{fmt_bytes(pt["used_b"])} / {fmt_bytes(pt["total_b"])}</td>'
+    f'<td class="num {"crit-txt" if pt["used_pct"]>=95 else ("warn-txt" if pt["used_pct"]>=85 else "ok-txt")}">{pt["used_pct"]:.1f}%</td></tr>'
+    for pt in partitions
+]
+swap_rows_all = [
+    f'<tr><td><code>{html.escape(sw["name"])}</code></td><td>{html.escape(sw["type"])}</td>'
+    f'<td class="num">{fmt_bytes(sw["used_b"])} / {fmt_bytes(sw["size_b"])}</td></tr>'
+    for sw in swap_devs
+]
 
 html_template = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SysDiag 3D - __HOST__</title>
+<title>SysDiag 2D - __HOST__</title>
 <style>
   :root {
-    --bg0: #090d16;
-    --bg1: #131a2e;
-    --card: rgba(18, 24, 38, 0.88);
-    --border: rgba(255, 255, 255, 0.09);
+    --bg0: #0b101a;
+    --bg1: #111827;
+    --card: #151d2e;
+    --card2: #111827;
+    --border: rgba(255,255,255,0.09);
     --text: #e6edf3;
     --muted: #8b949e;
-    --accent: #00f5d4;
+    --accent: #00d4b8;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100vh; overflow: hidden;
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    background:
-      radial-gradient(circle at 12% 10%, rgba(168, 85, 247, 0.16), transparent 36%),
-      radial-gradient(circle at 88% 12%, rgba(0, 245, 212, 0.12), transparent 34%),
-      linear-gradient(155deg, var(--bg1), var(--bg0) 62%);
-    color: var(--text);
+    background: linear-gradient(160deg, var(--bg1), var(--bg0));
+    color: var(--text); font-size: 12px;
   }
-  .wrap { display: flex; flex-direction: column; width: 100%; height: 100vh; padding: 11px 14px; gap: 9px; }
+  .wrap { display: flex; flex-direction: column; width: 100%; height: 100vh; padding: 9px 11px; gap: 8px; }
+
+  /* Header */
   .header {
-    display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-shrink: 0;
-    padding: 8px 14px; background: var(--card); border: 1px solid var(--border);
-    border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 7px 12px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 11px; flex-shrink: 0;
   }
   .brand { min-width: 0; }
-  .brand h1 {
-    margin: 0; font-size: 19px; letter-spacing: 0.6px; line-height: 1.15;
-    background: linear-gradient(90deg, #00f5d4, #a855f7, #f472b6);
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-  }
-  .meta {
-    margin-top: 2px; color: var(--muted); font-size: 11.5px;
+  .brand-top { display: flex; align-items: center; gap: 8px; }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 800; color: #f8fafc; letter-spacing: 0.4px; }
+  .brand .sub-meta {
+    margin-top: 2px; font-size: 11px; color: var(--muted);
     font-family: ui-monospace, SFMono-Regular, monospace;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .stats { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
-  .pill {
-    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.1);
-    padding: 5px 11px; border-radius: 10px; text-align: right; min-width: 82px;
+  .hdr-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+  .kpi {
+    padding: 4px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.03); text-align: center; min-width: 68px;
   }
-  .pill .lbl { font-size: 9.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
-  .pill .val { font-size: 16.5px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
-  .pill.purple .val { color: #c084fc; }
-  .pill.score .val { color: __VERDICT_COL__; }
-  .copy-btn {
-    border: 1px solid rgba(0,245,212,0.45); background: rgba(0,245,212,0.12); color: #00f5d4;
-    border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 600;
-    cursor: pointer; transition: all 0.15s ease; white-space: nowrap;
+  .kpi span { display: block; font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.35px; }
+  .kpi b { font-size: 12.5px; font-weight: 800; }
+  .kpi.ok b { color: #4ade80; }
+  .kpi.warn b { color: #facc15; }
+  .kpi.crit b { color: #f87171; }
+  .btn {
+    border: 1px solid rgba(0,212,184,0.45); background: rgba(0,212,184,0.12);
+    color: #00d4b8; border-radius: 8px; padding: 6px 10px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
   }
-  .copy-btn:hover { background: rgba(0,245,212,0.24); }
+  .btn:hover { background: rgba(0,212,184,0.22); }
+  .btn.ghost { border-color: var(--border); background: rgba(255,255,255,0.04); color: #cbd5e1; }
+  .btn.ghost:hover { background: rgba(255,255,255,0.1); }
 
-  .lang-bar {
-    display: flex; height: 11px; flex-shrink: 0; border-radius: 999px; overflow: hidden;
-    background: #0d1117; border: 1px solid rgba(255,255,255,0.07);
-    box-shadow: inset 0 2px 6px rgba(0,0,0,0.75);
-  }
-  .lang-bar .seg {
-    height: 100%; cursor: pointer;
-    background-image: linear-gradient(180deg, rgba(255,255,255,0.28), rgba(0,0,0,0.18));
-    transition: filter 0.15s ease;
-  }
-  .lang-bar .seg:hover, .lang-bar .seg.active { filter: brightness(1.35); }
-
-  .main-grid {
-    flex: 1; min-height: 0; display: grid;
-    grid-template-columns: minmax(265px, 0.86fr) minmax(295px, 0.96fr) minmax(420px, 1.38fr);
-    gap: 11px;
+  /* Row 1: Hardware focus cards */
+  .hw-row {
+    display: grid; gap: 8px; flex-shrink: 0; max-height: 41vh;
+    grid-template-columns: minmax(360px, 1.38fr) minmax(260px, 0.92fr) minmax(280px, 1fr);
   }
   .card {
     display: flex; flex-direction: column; min-height: 0; overflow: hidden;
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 11px 13px; box-shadow: 0 12px 30px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.06);
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 11px;
   }
+  .card-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 2px; }
   .card-head {
     display: flex; justify-content: space-between; align-items: center;
-    gap: 8px; flex-shrink: 0; margin-bottom: 6px; flex-wrap: wrap;
+    gap: 6px; flex-shrink: 0; margin-bottom: 6px;
+    padding-bottom: 5px; border-bottom: 1px solid rgba(255,255,255,0.06);
   }
-  .card-head h2 { margin: 0; font-size: 13.5px; font-weight: 650; color: #dbe5f0; }
-  .hint { font-size: 10.5px; color: var(--muted); }
-  .ctrl-row { display: flex; gap: 6px; align-items: center; }
-  .toggle-group {
-    display: flex; background: rgba(0,0,0,0.35); padding: 2px;
-    border-radius: 8px; border: 1px solid rgba(255,255,255,0.09);
+  .card-head h2 { margin: 0; font-size: 12.5px; font-weight: 700; color: #f1f5f9; }
+  .badge {
+    display: inline-block; padding: 1.5px 7px; border-radius: 999px;
+    font-size: 9.8px; font-weight: 800; letter-spacing: 0.25px; white-space: nowrap;
   }
-  .toggle-btn {
-    border: 0; background: transparent; color: var(--muted);
-    font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px;
-    cursor: pointer; transition: all 0.15s ease; white-space: nowrap;
+  .badge.ok { background: rgba(34,197,94,0.16); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); }
+  .badge.warn { background: rgba(234,179,8,0.16); color: #facc15; border: 1px solid rgba(234,179,8,0.38); }
+  .badge.crit { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.42); }
+  .badge.info { background: rgba(56,189,248,0.16); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); }
+
+  /* Disk card */
+  .disk-item {
+    background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 9px; padding: 7px 9px; display: flex; flex-direction: column; gap: 6px;
   }
-  .toggle-btn.active {
-    background: linear-gradient(135deg, #00f5d4, #38bdf8);
-    color: #06131c; box-shadow: 0 0 10px rgba(0,245,212,0.35);
+  .disk-top { display: flex; align-items: center; gap: 9px; }
+  .disk-head-info { flex: 1; min-width: 0; }
+  .disk-title-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .ml-auto { margin-left: auto; }
+  .disk-model { font-size: 11px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .bad-line { font-size: 10.5px; color: #93c5fd; font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 2px; }
+
+  /* Mini rings & bars */
+  .ring-row { display: flex; align-items: center; gap: 10px; }
+  .ring-svg { flex-shrink: 0; }
+  .ring-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .bar-track {
+    display: flex; width: 100%; height: 9px; border-radius: 999px; overflow: hidden;
+    background: rgba(255,255,255,0.08);
+  }
+  .bar-track.thin { height: 6px; }
+  .bar-seg, .bar-fill { height: 100%; transition: width 0.2s ease; }
+  .bar-legend { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 9.8px; color: #94a3b8; }
+  .bar-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .mini-bar-wrap { display: flex; flex-direction: column; gap: 2px; }
+  .mini-bar-lbl { display: flex; align-items: center; gap: 5px; font-size: 10.2px; }
+  .mini-bar-lbl .right { margin-left: auto; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+
+  /* KV grids & mini lists */
+  .kv-grid { display: grid; gap: 4px 8px; font-size: 10.5px; }
+  .kv-grid.cols4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kv-grid.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kv-grid span { display: block; color: var(--muted); font-size: 9.3px; }
+  .kv-grid b { color: #e2e8f0; font-weight: 600; word-break: break-word; }
+  .cpu-name { font-size: 11px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip-line { font-size: 10px; color: #cbd5e1; background: rgba(255,255,255,0.03); padding: 2px 6px; border-radius: 5px; }
+  .top-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .top-list li {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-size: 10.2px; padding: 2px 5px; border-radius: 5px; background: rgba(255,255,255,0.025);
+  }
+  .top-list li code { color: #a5f3fc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-list li span { color: #e2e8f0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sub-lbl { font-size: 9.5px; color: var(--muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.35px; margin-top: 2px; }
+
+  /* Row 2: Errors & logs */
+  .diag-row {
+    flex: 1; min-height: 0; display: grid; gap: 8px;
+    grid-template-columns: minmax(420px, 1.32fr) minmax(320px, 0.92fr);
+  }
+  .pill-group { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .pill-btn {
+    border: 1px solid rgba(255,255,255,0.09); background: rgba(255,255,255,0.03);
+    color: #94a3b8; font-size: 10.2px; font-weight: 600; padding: 2.5px 8px;
+    border-radius: 999px; cursor: pointer;
+  }
+  .pill-btn.active { background: #00d4b8; color: #051319; border-color: #00d4b8; }
+
+  .issue-card {
+    background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.07);
+    border-left: 3px solid #38bdf8; border-radius: 8px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .issue-card.crit { border-left-color: #ef4444; background: rgba(239,68,68,0.045); }
+  .issue-card.warn { border-left-color: #eab308; background: rgba(234,179,8,0.04); }
+  .issue-card.info { border-left-color: #38bdf8; }
+  .issue-top { display: flex; align-items: center; gap: 6px; }
+  .issue-tag { font-size: 10.2px; color: #94a3b8; font-weight: 600; }
+  .issue-title { font-size: 12px; font-weight: 700; color: #f8fafc; line-height: 1.3; }
+  .issue-line { font-size: 10.8px; color: #cbd5e1; line-height: 1.35; }
+  .issue-line b { color: #94a3b8; font-weight: 600; }
+  .issue-line.adv { color: #fde68a; }
+  .issue-line.adv b { color: #facc15; }
+  .cmd-row {
+    display: flex; align-items: center; gap: 6px; margin-top: 2px;
+    background: #0a0f19; border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 6px; padding: 3.5px 6px;
+  }
+  .cmd-row code {
+    flex: 1; font-size: 10.2px; color: #67e8f9;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    word-break: break-all;
+  }
+  .mini-copy {
+    border: 1px solid rgba(0,212,184,0.4); background: rgba(0,212,184,0.1);
+    color: #00d4b8; border-radius: 5px; padding: 2px 7px; font-size: 9.8px;
+    font-weight: 700; cursor: pointer; flex-shrink: 0;
+  }
+  .mini-copy:hover { background: rgba(0,212,184,0.22); }
+  .ok-banner {
+    padding: 12px; border-radius: 9px; text-align: center;
+    background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.3);
+    color: #4ade80; font-weight: 600;
   }
 
-  .chart-box { flex: 1; min-height: 0; position: relative; width: 100%; }
-  canvas { display: block; width: 100%; height: 100%; }
-  #pieCanvas { cursor: grab; }
-  #pieCanvas:active { cursor: grabbing; }
-
-  .legend {
-    display: flex; flex-wrap: wrap; gap: 5px 6px; flex-shrink: 0;
-    margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.06);
-    max-height: 70px; overflow-y: auto;
-  }
-  .leg-item {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: 10.5px; color: #c9d1d9; cursor: pointer;
-    padding: 2px 7px; border-radius: 999px;
-    background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.06);
-  }
-  .leg-item:hover, .leg-item.active { background: rgba(0,245,212,0.14); border-color: rgba(0,245,212,0.45); color: #fff; }
-  .leg-item b { color: var(--accent); font-variant-numeric: tabular-nums; }
-
-  .tab-pane { display: none; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; gap: 9px; padding-right: 3px; }
+  /* Right pane tabs */
+  .tab-pane { display: none; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; gap: 8px; padding-right: 2px; }
   .tab-pane.active { display: flex; }
-
-  .sec-title {
-    font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.55px;
-    color: #94a3b8; font-weight: 700; margin: 1px 0 4px;
-    display: flex; align-items: center; gap: 6px;
-  }
-  .sec-title .step {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 15px; height: 15px; border-radius: 4px; font-size: 9.5px;
-    background: rgba(0,245,212,0.16); color: #00f5d4;
-  }
-  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-  th {
-    background: #141c2c; color: var(--muted); font-weight: 600;
-    padding: 5px 7px; border-bottom: 1px solid rgba(255,255,255,0.1);
-    text-align: left; font-size: 10.5px;
-  }
-  tbody tr { border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.12s ease; }
-  tbody tr:hover, tbody tr.active { background: rgba(0, 245, 212, 0.11); }
-  td { padding: 5px 7px; vertical-align: middle; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  td.mid, th.mid { text-align: center; white-space: nowrap; }
-  td.pct { color: var(--accent); font-weight: 700; }
-  .sub { font-size: 10px; color: var(--muted); margin-top: 1px; line-height: 1.3; }
-  .accent-sub { color: #93c5fd; }
-  .ok-txt { color: #4ade80; }
-  .warn-txt { color: #facc15; }
-  .crit-txt { color: #ff6b81; font-weight: 700; }
-
-  .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; }
-  .badge.ok { background: rgba(74,222,128,0.16); color: #4ade80; border: 1px solid rgba(74,222,128,0.35); }
-  .badge.warn { background: rgba(250,204,21,0.16); color: #facc15; border: 1px solid rgba(250,204,21,0.35); }
-  .badge.crit { background: rgba(255,77,109,0.2); color: #ff6b81; border: 1px solid rgba(255,77,109,0.45); }
-
-  .hw-box {
-    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 10px; padding: 7px 10px;
-  }
-  .hw-box .hw-name { font-size: 11.5px; font-weight: 650; color: #e2e8f0; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hw-kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: 10.5px; }
-  .hw-kv span { display: block; color: var(--muted); font-size: 9.5px; }
-  .hw-kv b { color: #e6edf3; font-weight: 650; }
-  .hw-kv.cols3 { grid-template-columns: repeat(3, 1fr); }
-
-  .hw-card {
-    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 10px; padding: 8px 10px; margin-bottom: 6px;
-  }
-  .hw-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; margin-bottom: 6px; }
-  .hw-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 10px; font-size: 11px; }
-  .hw-grid span { display: block; color: var(--muted); font-size: 9.5px; }
-  .hw-grid b { color: #dbe5f0; word-break: break-word; }
-  .split2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-
-  .chip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .info-chip {
+  .err-bar-row { display: flex; flex-direction: column; gap: 3px; cursor: pointer; padding: 3px 4px; border-radius: 6px; }
+  .err-bar-row:hover { background: rgba(255,255,255,0.05); }
+  .eb-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11px; gap: 8px; }
+  .eb-name { display: inline-flex; align-items: center; gap: 6px; color: #e2e8f0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eb-cnt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .err-link { cursor: pointer; }
+  .chip-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .mini-chip {
     background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);
-    border-radius: 9px; padding: 5px 8px; font-size: 11px;
+    border-radius: 8px; padding: 5px 8px;
   }
-  .info-chip .k { color: var(--muted); font-size: 9.5px; }
-  .info-chip .v { font-weight: 650; color: #dbe5f0; margin-top: 1px; }
+  .mini-chip span { display: block; font-size: 9.3px; color: var(--muted); }
+  .mini-chip b { display: block; font-size: 11px; margin-top: 1px; word-break: break-word; }
 
-  .item-list { display: flex; flex-direction: column; gap: 4px; }
-  .item-row {
-    display: flex; align-items: flex-start; gap: 7px; font-size: 11.5px; line-height: 1.36;
-    padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,0.03);
-    border: 1px solid rgba(255,255,255,0.06); transition: all 0.12s ease;
+  .sub-box { display: flex; flex-direction: column; gap: 4px; }
+  .sub-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); font-weight: 700; }
+  table.compact-tbl { width: 100%; border-collapse: collapse; font-size: 10.8px; }
+  table.compact-tbl th {
+    text-align: left; color: var(--muted); font-weight: 600; font-size: 10px;
+    padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.09); background: rgba(0,0,0,0.2);
   }
-  .item-row.active { background: rgba(0,245,212,0.12); border-color: rgba(0,245,212,0.45); }
-  .item-row.adv { color: #fde68a; background: rgba(250,204,21,0.06); border-color: rgba(250,204,21,0.18); }
-  .item-row.ok-box { color: #4ade80; background: rgba(74,222,128,0.08); border-color: rgba(74,222,128,0.28); }
-  .dot {
-    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-    flex-shrink: 0; margin-top: 3px; box-shadow: 0 0 8px currentColor;
-  }
+  table.compact-tbl td { padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.045); vertical-align: middle; }
+  .num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   .log-box {
-    background: #0a0e17; border: 1px solid rgba(255,255,255,0.09); border-radius: 10px;
-    padding: 7px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 10.5px;
-    line-height: 1.42; overflow-y: auto; max-height: 270px;
+    background: #0a0f19; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;
+    padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 10.2px; line-height: 1.42; flex: 1; min-height: 0; overflow-y: auto;
   }
-  .log-ln { padding: 3px 4px; border-bottom: 1px solid rgba(255,255,255,0.04); word-break: break-word; color: #c9d1d9; }
-  .log-ln.active { background: rgba(0,245,212,0.12); }
-  .log-tag { display: inline-block; font-size: 9px; padding: 0 5px; border-radius: 4px; border: 1px solid; margin-right: 4px; }
+  .log-ln { padding: 3px 2px; border-bottom: 1px solid rgba(255,255,255,0.04); word-break: break-word; color: #cbd5e1; }
+  .log-tag { display: inline-block; font-size: 9px; padding: 0 4px; border-radius: 3px; border: 1px solid; margin-right: 5px; }
 
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  .muted { color: var(--muted); }
+  .xs { font-size: 10px; }
+  .pct-txt { color: #00d4b8; font-weight: 700; }
+  .ok-txt { color: #4ade80; }
+  .warn-txt { color: #facc15; }
+  .crit-txt { color: #f87171; }
+  .empty-msg { color: var(--muted); font-size: 11px; padding: 8px; text-align: center; }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  #tooltip {
-    position: fixed; pointer-events: none; z-index: 9999; display: none;
-    background: rgba(9, 13, 22, 0.96); border: 1px solid rgba(0, 245, 212, 0.45);
-    border-radius: 10px; padding: 8px 11px; box-shadow: 0 10px 28px rgba(0,0,0,0.65);
-    font-size: 11.5px; color: #f0f6fc; line-height: 1.45; max-width: 320px;
-  }
-  #tooltip .tt-title { font-weight: 700; display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
-  #tooltip .tt-pct { color: var(--accent); font-weight: 700; }
-
-  @media (max-width: 1120px) {
+  @media (max-width: 1080px), (max-height: 660px) {
     html, body { height: auto; overflow: auto; }
     .wrap { height: auto; }
-    .main-grid { grid-template-columns: 1fr; }
-    .chart-box { height: 300px; }
-    .hw-kv { grid-template-columns: repeat(2, 1fr); }
-    .split2 { grid-template-columns: 1fr; }
+    .hw-row { grid-template-columns: 1fr; max-height: none; }
+    .diag-row { grid-template-columns: 1fr; }
+    .card-scroll, .tab-pane, .log-box { max-height: 420px; }
+    .kv-grid.cols4 { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media print {
+    html, body, .wrap, .hw-row, .diag-row, .card, .card-scroll, .tab-pane, .log-box {
+      height: auto !important; max-height: none !important; overflow: visible !important;
+    }
+    body { background: #fff !important; color: #111 !important; }
+    .btn, .mini-copy, .pill-group { display: none !important; }
   }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <!-- HEADER -->
   <div class="header">
     <div class="brand">
-      <h1>SYSDIAG 3D REPORT</h1>
-      <div class="meta">__SUBTITLE__</div>
+      <div class="brand-top">
+        <h1>SYSDIAG 2D</h1>
+        <span class="badge __OVERALL_BADGE_CLS__">__OVERALL_VERDICT__ • __SCORE__/100</span>
+      </div>
+      <div class="sub-meta">__SUBTITLE__</div>
     </div>
-    <div class="stats">
-      <div class="pill score"><div class="lbl">Sức khỏe</div><div class="val">__SCORE__/100</div></div>
-      <div class="pill purple"><div class="lbl">Ổ cứng</div><div class="val">__DISK_COUNT__</div></div>
-      <div class="pill"><div class="lbl">Sự kiện lỗi</div><div class="val">__ERR_TOTAL__</div></div>
-      <div class="pill"><div class="lbl">Temp Max</div><div class="val">__MAX_TEMP__</div></div>
-      <button class="copy-btn" id="copyBtn" title="Sao chép tóm tắt">Sao chép</button>
+    <div class="hdr-right">
+      <div class="kpi __DISK_BADGE_CLS__"><span>Ổ cứng</span><b>__DISK_VERDICT__</b></div>
+      <div class="kpi __RAM_BADGE_CLS__"><span>RAM</span><b>__RAM_VERDICT__</b></div>
+      <div class="kpi __CPU_BADGE_CLS__"><span>CPU</span><b>__CPU_VERDICT__</b></div>
+      <button type="button" class="btn" id="copyReportBtn">Sao chép</button>
+      <button type="button" class="btn ghost" id="printBtn">In / PDF</button>
     </div>
   </div>
 
-  <div class="lang-bar">__BAR_SEGMENTS__</div>
-
-  <div class="main-grid">
-    <!-- Column 1: 3D Donut -->
+  <!-- ROW 1: 3 HARDWARE FOCUS CARDS (2D MINI RINGS & BARS) -->
+  <div class="hw-row">
+    <!-- DISK (PRIMARY) -->
     <div class="card">
       <div class="card-head">
-        <h2>Phân bố Lỗi & Trạng thái (3D Donut)</h2>
-        <span class="hint">Kéo để xoay 3D</span>
+        <h2>1. Ổ cứng & S.M.A.R.T (Trọng tâm)</h2>
+        <span class="badge __DISK_BADGE_CLS__">__DISK_VERDICT__</span>
       </div>
-      <div class="chart-box"><canvas id="pieCanvas"></canvas></div>
-      <div class="legend" id="pieLegend"></div>
+      <div class="card-scroll">__DISK_CARD_BODY__</div>
     </div>
 
-    <!-- Column 2: 3D Columns -->
+    <!-- RAM OVERLOAD CHECK -->
     <div class="card">
       <div class="card-head">
-        <h2 id="barTitle">Chỉ số & Nhóm lỗi (Cột 3D)</h2>
-        <div class="ctrl-row">
-          <div class="toggle-group" id="modeGroup">
-            <button class="toggle-btn" data-mode="health">Sức khỏe</button>
-            <button class="toggle-btn" data-mode="errors">Nhóm lỗi</button>
-          </div>
-          <div class="toggle-group" id="scaleGroup" style="display:none">
-            <button class="toggle-btn active" data-scale="log">Log</button>
-            <button class="toggle-btn" data-scale="linear">Tuyến</button>
-          </div>
-        </div>
+        <h2>2. RAM — Quá tải không?</h2>
+        <span class="badge __RAM_BADGE_CLS__">__RAM_VERDICT__</span>
       </div>
-      <div class="chart-box"><canvas id="barCanvas"></canvas></div>
+      <div class="card-scroll">
+        <div class="ring-row">
+          __RAM_RING__
+          <div class="ring-side">__RAM_BAR__</div>
+        </div>
+        __RAM_GRID__
+        <div class="sub-lbl">Thanh RAM (dmidecode)</div>
+        __RAM_STICKS__
+        <div class="sub-lbl">Top tiến trình RAM</div>
+        <ul class="top-list">__TOP_RAM__</ul>
+      </div>
     </div>
 
-    <!-- Column 3: Disk -> CPU -> RAM -> Diagnosis & Advice -->
+    <!-- CPU OVERLOAD CHECK -->
     <div class="card">
       <div class="card-head">
-        <h2>Phần cứng, Chẩn đoán & Ý kiến</h2>
-        <div class="toggle-group" id="tabGroup">
-          <button class="toggle-btn active" data-tab="overview">Tổng quan</button>
-          <button class="toggle-btn" data-tab="hardware">Phần cứng</button>
-          <button class="toggle-btn" data-tab="logs">Chi tiết Log</button>
+        <h2>3. CPU — Quá tải không?</h2>
+        <span class="badge __CPU_BADGE_CLS__">__CPU_VERDICT__</span>
+      </div>
+      <div class="card-scroll">
+        <div class="ring-row">
+          __CPU_RING__
+          <div class="ring-side">__CPU_BAR__</div>
+        </div>
+        __CPU_GRID__
+        <div class="sub-lbl">Top tiến trình CPU</div>
+        <ul class="top-list">__TOP_CPU__</ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ROW 2: DYNAMIC / HANG ERRORS + 2D SUMMARY & LOGS -->
+  <div class="diag-row">
+    <!-- LEFT: CLEAR EXPLANATION & ACTIONABLE RECOMMENDATIONS -->
+    <div class="card">
+      <div class="card-head">
+        <h2>4. Lỗi động & Lỗi treo/đứng máy — Nên làm gì?</h2>
+        <div class="pill-group" id="sevFilter">
+          <button type="button" class="pill-btn active" data-sev="all">Tất cả (__CNT_ALL__)</button>
+          <button type="button" class="pill-btn" data-sev="crit">Nguy hiểm (__CNT_CRIT__)</button>
+          <button type="button" class="pill-btn" data-sev="warn">Cảnh báo (__CNT_WARN__)</button>
+          <button type="button" class="pill-btn" data-sev="info">Thông tin (__CNT_INFO__)</button>
+        </div>
+      </div>
+      <div class="card-scroll" id="issueList">__ISSUE_CARDS__</div>
+    </div>
+
+    <!-- RIGHT: COMPACT 2D ERROR BARS + LOG EXCERPTS + SENSORS -->
+    <div class="card">
+      <div class="card-head">
+        <h2>Phân bổ lỗi 2D (__ERR_TOTAL__)</h2>
+        <div class="pill-group" id="rightTabs">
+          <button type="button" class="pill-btn active" data-tab="sum">Tóm tắt 2D</button>
+          <button type="button" class="pill-btn" data-tab="logs">Log lỗi</button>
+          <button type="button" class="pill-btn" data-tab="sens">Cảm biến</button>
         </div>
       </div>
 
-      <!-- TAB 1: TỔNG QUAN (Ổ CỨNG -> CPU -> RAM -> NGUYÊN NHÂN -> Ý KIẾN) -->
-      <div class="tab-pane active" id="tab-overview">
-        <div>
-          <div class="sec-title"><span class="step">1</span>Ổ cứng & S.M.A.R.T</div>
-          <table>
-            <thead><tr><th>Thiết bị / Thông số</th><th class="mid">SMART</th><th class="num">Bad / Chi tiết</th></tr></thead>
-            <tbody>__DISK_ROWS_OVERVIEW__</tbody>
-          </table>
+      <!-- TAB 1: 2D BARS -->
+      <div class="tab-pane active" id="rt-sum">
+        <div class="chip-row3">__BOOT_CHIPS__</div>
+        <div class="bar-track" style="flex-shrink:0">__ERR_STACK_BAR__</div>
+        <div class="sub-box">
+          <div class="sub-title">Nguồn lỗi (-b -1 & -b 0) — bấm dòng để lọc log</div>
+          __ERR_ROWS_2D__
         </div>
-
-        <div class="hw-box" data-cat="kernel">
-          <div class="sec-title" style="margin-bottom:3px"><span class="step">2</span>CPU — Vi xử lý</div>
-          <div class="hw-name">__CPU_MODEL__</div>
-          <div class="hw-kv">
-            <div><span>Nhân / Luồng</span><b>__CPU_CORES__</b></div>
-            <div><span>Tải / Load</span><b>__CPU_LOAD__</b></div>
-            <div><span>Xung TB / Max</span><b>__CPU_FREQ__</b></div>
-            <div><span>Nhiệt độ / Gov</span><b class="__CPU_TEMP_CLS__">__CPU_TEMP__</b> <span style="display:inline;color:#8b949e">(__CPU_GOV__)</span></div>
-          </div>
-        </div>
-
-        <div class="hw-box" data-cat="ram">
-          <div class="sec-title" style="margin-bottom:3px"><span class="step">3</span>RAM & Swap</div>
-          <div class="hw-kv cols3">
-            <div><span>RAM sử dụng</span><b>__RAM_USED__</b></div>
-            <div><span>Khả dụng / Cache</span><b>__RAM_AVAIL_CACHE__</b></div>
-            <div><span>Cấu hình thanh RAM</span><b>__RAM_HW_SHORT__</b></div>
-          </div>
-          <div class="sub" style="margin-top:4px">Swap: <b>__SWAP_INFO__</b> • earlyoom: <b>__EARLYOOM__</b></div>
-        </div>
-
-        <div class="chip-grid">
-          <div class="info-chip"><div class="k">Phiên trước (-b -1)</div><div class="v">__PREV_BOOT_INFO__</div></div>
-          <div class="info-chip"><div class="k">Dịch vụ systemd lỗi</div><div class="v">__FAILED_INFO__</div></div>
-          <div class="info-chip"><div class="k">Uptime hiện tại</div><div class="v">__UPTIME__</div></div>
-        </div>
-
-        <div>
-          <div class="sec-title"><span class="step">4</span>Nguyên nhân phát hiện (__ISSUE_COUNT__)</div>
-          <div class="item-list">__ISSUE_ROWS__</div>
-        </div>
-
-        __ADVICE_BLOCK__
+        __CRASH_SECTION__
       </div>
 
-      <!-- TAB 2: PHẦN CỨNG SÂU -->
-      <div class="tab-pane" id="tab-hardware">
-        <div>
-          <div class="sec-title">Chi tiết từng ổ cứng</div>
-          __DISK_ROWS_DEEP__
-        </div>
-        <div>
-          <div class="sec-title">Phân vùng & Dung lượng (df)</div>
-          <table>
-            <thead><tr><th>Mount / Thiết bị</th><th class="num">Đã dùng / Tổng</th><th class="num">%</th></tr></thead>
-            <tbody>__PART_ROWS__</tbody>
-          </table>
-        </div>
-        <div>
-          <div class="sec-title">Chi tiết thanh RAM (dmidecode)</div>
-          <table>
-            <thead><tr><th>Khe / Hãng & Mã</th><th class="mid">Loại</th><th class="num">Dung lượng / Bus</th></tr></thead>
-            <tbody>__RAM_STICK_ROWS__</tbody>
-          </table>
-          <div class="sub" style="margin-top:3px">Swap chi tiết: __SWAP_DEVS__</div>
-        </div>
-        <div class="split2">
-          <div>
-            <div class="sec-title">Top tiến trình CPU</div>
-            <table>
-              <thead><tr><th>Tiến trình</th><th class="num">CPU</th><th class="num">RAM</th></tr></thead>
-              <tbody>__TOP_CPU_ROWS__</tbody>
-            </table>
-          </div>
-          <div>
-            <div class="sec-title">Top tiến trình RAM</div>
-            <table>
-              <thead><tr><th>Tiến trình</th><th class="num">RSS</th><th class="num">%</th></tr></thead>
-              <tbody>__TOP_RAM_ROWS__</tbody>
-            </table>
-          </div>
-        </div>
-        <div>
-          <div class="sec-title">Tất cả cảm biến nhiệt độ</div>
-          <table>
-            <thead><tr><th>Cảm biến</th><th class="num">Nhiệt độ</th></tr></thead>
-            <tbody>__SENSOR_ROWS__</tbody>
-          </table>
-        </div>
+      <!-- TAB 2: LOGS -->
+      <div class="tab-pane" id="rt-logs">
+        <div class="pill-group" id="logFilters" style="flex-shrink:0">__LOG_FILTERS__</div>
+        <div class="log-box" id="logBox">__LOG_LINES__</div>
       </div>
 
-      <!-- TAB 3: CHI TIẾT LOG -->
-      <div class="tab-pane" id="tab-logs">
-        <div>
-          <div class="sec-title">Phân loại sự kiện lỗi (-b -1 & -b 0)</div>
-          <table>
-            <thead><tr><th>Nhóm / Nguồn lỗi</th><th class="num">-b -1</th><th class="num">-b 0</th><th class="num">Tỷ lệ</th></tr></thead>
-            <tbody>__ERR_ROWS__</tbody>
-          </table>
+      <!-- TAB 3: SENSORS / PARTITIONS / SWAP -->
+      <div class="tab-pane" id="rt-sens">
+        <div class="sub-box">
+          <div class="sub-title">Cảm biến nhiệt độ</div>
+          <table class="compact-tbl"><thead><tr><th>Cảm biến</th><th>Mức</th><th class="num">°C</th></tr></thead><tbody>__SENSOR_ROWS__</tbody></table>
         </div>
-        __CRASH_BLOCK__
-        <div>
-          <div class="sec-title">Trích đoạn nhật ký (journalctl)</div>
-          <div class="log-box">__LOG_HTML__</div>
+        <div class="sub-box">
+          <div class="sub-title">Tất cả phân vùng (df)</div>
+          <table class="compact-tbl"><thead><tr><th>Mount / Thiết bị</th><th class="num">Dùng / Tổng</th><th class="num">%</th></tr></thead><tbody>__PART_ROWS__</tbody></table>
+        </div>
+        <div class="sub-box">
+          <div class="sub-title">Thiết bị Swap</div>
+          <table class="compact-tbl"><thead><tr><th>Tên</th><th>Loại</th><th class="num">Dùng / Tổng</th></tr></thead><tbody>__SWAP_ROWS__</tbody></table>
         </div>
       </div>
     </div>
   </div>
 </div>
 
-<div id="tooltip"></div>
-
 <script>
 (() => {
-  const ERR_DATA = __ERR_JSON__;
-  const HEALTH_DATA = __HEALTH_JSON__;
-  const VERDICT = __VERDICT_JSON__;
-  const VERDICT_COL = __VERDICT_COL_JSON__;
-  const SCORE = __SCORE_NUM__;
   const COPY_TEXT = __COPY_TEXT_JSON__;
-  const TWO_PI = Math.PI * 2;
 
-  let activeCat = '';
-  let activeBarIdx = -1;
-  let barMode = ERR_DATA.length >= 2 ? 'errors' : 'health';
-  let scaleMode = 'log';
-  let rotation = 0;
-  let dragging = false;
-  let lastX = 0;
-  let barHitBoxes = [];
-  let pieGeom = null;
-
-  const pieCanvas = document.getElementById('pieCanvas');
-  const barCanvas = document.getElementById('barCanvas');
-  const tooltip = document.getElementById('tooltip');
-  const legendEl = document.getElementById('pieLegend');
-  const scaleGroup = document.getElementById('scaleGroup');
-  const barTitle = document.getElementById('barTitle');
-
-  const fmtNum = n => Math.round(n).toLocaleString('en-US');
-  const fmtPct = v => (v > 0 && v < 1) ? v.toFixed(2) + '%' : v.toFixed(1) + '%';
-  const normAngle = a => ((a % TWO_PI) + TWO_PI) % TWO_PI;
-
-  function shade(hex, amt) {
-    const h = hex.replace('#', '');
-    let r = parseInt(h.slice(0, 2), 16);
-    let g = parseInt(h.slice(2, 4), 16);
-    let b = parseInt(h.slice(4, 6), 16);
-    if (amt >= 0) {
-      r = Math.round(r + (255 - r) * amt);
-      g = Math.round(g + (255 - g) * amt);
-      b = Math.round(b + (255 - b) * amt);
-    } else {
-      const k = 1 + amt;
-      r = Math.round(r * k); g = Math.round(g * k); b = Math.round(b * k);
-    }
-    return `rgb(${r},${g},${b})`;
-  }
-
-  function sizeCanvas(canvas) {
-    const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.max(window.devicePixelRatio || 1, 1);
-    const w = Math.max(10, Math.floor(rect.width));
-    const h = Math.max(10, Math.floor(rect.height));
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, w, h };
-  }
-
-  function clipArc(a1, a2, winStart, winEnd) {
-    if (a2 - a1 >= TWO_PI - 1e-6) return [[winStart, winEnd]];
-    const out = [];
-    for (let k = -2; k <= 2; k++) {
-      const s = Math.max(a1, winStart + k * TWO_PI);
-      const e = Math.min(a2, winEnd + k * TWO_PI);
-      if (e - s > 0.0005) out.push([s, e]);
-    }
-    return out;
-  }
-
-  const DONUT = ERR_DATA.length
-    ? ERR_DATA
-    : [{ id: 'ok', name: 'Ổn định (0 sự cố)', y: 1, prev: 0, curr: 0, pct: 100, color: '#00f5d4' }];
-  const DONUT_TOTAL = DONUT.reduce((s, d) => s + d.y, 0);
-
-  DONUT.forEach(d => {
-    const el = document.createElement('span');
-    el.className = 'leg-item';
-    el.dataset.cat = d.id;
-    el.innerHTML = `<span class="dot" style="background:${d.color};color:${d.color};margin:0"></span>${d.name} <b>${fmtPct(d.pct)}</b>`;
-    el.addEventListener('mouseenter', () => setActiveCat(d.id));
-    el.addEventListener('mouseleave', () => setActiveCat(''));
-    legendEl.appendChild(el);
-  });
-
-  function syncActiveDOM() {
-    document.querySelectorAll('[data-cat]').forEach(el => {
-      el.classList.toggle('active', Boolean(activeCat) && el.dataset.cat === activeCat);
-    });
-  }
-
-  function setActiveCat(cat) {
-    if (activeCat === cat) return;
-    activeCat = cat;
-    syncActiveDOM();
-    drawDonut();
-    drawBars();
-  }
-
-  function showTooltip(e, title, color, lines) {
-    tooltip.innerHTML =
-      `<div class="tt-title"><span class="dot" style="background:${color};color:${color};margin:0"></span>${title}</div>` +
-      lines.map(l => `<div>${l}</div>`).join('');
-    tooltip.style.display = 'block';
-    const tw = tooltip.offsetWidth;
-    const th = tooltip.offsetHeight;
-    const x = Math.min(window.innerWidth - tw - 12, e.clientX + 14);
-    const y = (e.clientY + th + 18 > window.innerHeight) ? (e.clientY - th - 12) : (e.clientY + 14);
-    tooltip.style.left = Math.max(8, x) + 'px';
-    tooltip.style.top = Math.max(8, y) + 'px';
-  }
-
-  function getSlices() {
-    const firstRatio = DONUT_TOTAL ? (DONUT[0].y / DONUT_TOTAL) : 1;
-    const nonFirstSpan = (1 - firstRatio) * TWO_PI;
-    let cursor = Math.PI * 0.42 + nonFirstSpan / 2 + rotation;
-    return DONUT.map(d => {
-      const span = DONUT_TOTAL ? (d.y / DONUT_TOTAL) * TWO_PI : 0;
-      const s = { d, start: cursor, end: cursor + span, span };
-      cursor += span;
-      return s;
-    });
-  }
-
-  function drawDonut() {
-    const { ctx, w, h } = sizeCanvas(pieCanvas);
-    ctx.clearRect(0, 0, w, h);
-
-    const tilt = 0.56;
-    const rx = Math.max(48, Math.min(195, (w - 36) / 2, (h - 46) / (2 * tilt + 0.34)));
-    const ry = rx * tilt;
-    const irx = rx * 0.53;
-    const iry = ry * 0.53;
-    const depth = Math.max(22, Math.round(rx * 0.28));
-    const cx = w / 2;
-    const cy = (h - depth) / 2 + 2;
-
-    const slices = getSlices();
-    pieGeom = { cx, cy, rx, irx, tilt, depth, slices };
-
-    const shGrad = ctx.createRadialGradient(cx, cy + depth + 12, irx * 0.3, cx, cy + depth + 12, rx * 1.15);
-    shGrad.addColorStop(0, 'rgba(0,0,0,0.62)');
-    shGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = shGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + depth + 12, rx * 1.15, ry * 1.12, 0, 0, TWO_PI);
-    ctx.fill();
-
-    slices.forEach(sl => {
-      const isAct = sl.d.id === activeCat;
-      clipArc(sl.start, sl.end, Math.PI, TWO_PI).forEach(([a1, a2]) => {
-        ctx.fillStyle = shade(sl.d.color, isAct ? -0.22 : -0.48);
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, irx, iry, 0, a1, a2, false);
-        ctx.ellipse(cx, cy + depth, irx, iry, 0, a2, a1, true);
-        ctx.closePath();
-        ctx.fill();
-      });
-    });
-
-    const wallGrad = ctx.createLinearGradient(cx - rx, cy, cx + rx, cy);
-    wallGrad.addColorStop(0, 'rgba(255,255,255,0.10)');
-    wallGrad.addColorStop(0.35, 'rgba(255,255,255,0.22)');
-    wallGrad.addColorStop(0.75, 'rgba(0,0,0,0.12)');
-    wallGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
-
-    slices.forEach(sl => {
-      const isAct = sl.d.id === activeCat;
-      const rOut = isAct ? rx + 5 : rx;
-      const rOutY = rOut * tilt;
-      clipArc(sl.start, sl.end, 0, Math.PI).forEach(([a1, a2]) => {
-        ctx.fillStyle = shade(sl.d.color, isAct ? -0.10 : -0.32);
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, rOut, rOutY, 0, a1, a2, false);
-        ctx.ellipse(cx, cy + depth, rOut, rOutY, 0, a2, a1, true);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = wallGrad;
-        ctx.fill();
-      });
-    });
-
-    slices.forEach(sl => {
-      const isAct = sl.d.id === activeCat;
-      const rOut = isAct ? rx + 5 : rx;
-      const rOutY = rOut * tilt;
-      const g = ctx.createLinearGradient(cx - rOut, cy - rOutY, cx + rOut, cy + rOutY);
-      g.addColorStop(0, shade(sl.d.color, isAct ? 0.34 : 0.20));
-      g.addColorStop(0.55, shade(sl.d.color, isAct ? 0.14 : 0.0));
-      g.addColorStop(1, shade(sl.d.color, isAct ? 0.0 : -0.18));
-
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rOut, rOutY, 0, sl.start, sl.end, false);
-      ctx.ellipse(cx, cy, irx, iry, 0, sl.end, sl.start, true);
-      ctx.closePath();
-      ctx.fillStyle = g;
-      ctx.fill();
-
-      if (DONUT.length > 1) {
-        ctx.strokeStyle = isAct ? '#ffffff' : 'rgba(9,13,22,0.55)';
-        ctx.lineWidth = isAct ? 1.8 : 1;
-        ctx.stroke();
-      }
-    });
-
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx - 1, ry - 0.6, 0, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    const focused = activeCat ? DONUT.find(x => x.id === activeCat) : null;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (focused && ERR_DATA.length) {
-      ctx.fillStyle = '#e6edf3';
-      ctx.font = `700 ${Math.max(18, Math.round(rx * 0.17))}px system-ui, sans-serif`;
-      ctx.fillText(fmtPct(focused.pct), cx, cy - 8);
-      ctx.fillStyle = focused.color;
-      ctx.font = `600 ${Math.max(10.5, Math.round(rx * 0.075))}px system-ui, sans-serif`;
-      ctx.fillText(focused.name.replace('Log: ', ''), cx, cy + Math.max(11, Math.round(rx * 0.1)));
-      ctx.fillStyle = '#8b949e';
-      ctx.font = `500 ${Math.max(10, Math.round(rx * 0.068))}px system-ui, sans-serif`;
-      ctx.fillText(fmtNum(focused.y) + ' sự kiện', cx, cy + Math.max(24, Math.round(rx * 0.2)));
-    } else {
-      ctx.fillStyle = '#e6edf3';
-      ctx.font = `700 ${Math.max(18, Math.round(rx * 0.18))}px system-ui, sans-serif`;
-      ctx.fillText(`${SCORE}/100`, cx, cy - 8);
-      ctx.fillStyle = VERDICT_COL;
-      ctx.font = `700 ${Math.max(11, Math.round(rx * 0.085))}px system-ui, sans-serif`;
-      ctx.fillText(VERDICT, cx, cy + Math.max(12, Math.round(rx * 0.1)));
-      ctx.fillStyle = '#8b949e';
-      ctx.font = `500 ${Math.max(10, Math.round(rx * 0.068))}px system-ui, sans-serif`;
-      ctx.fillText(ERR_DATA.length ? `${fmtNum(DONUT_TOTAL)} sự kiện` : '0 sự cố lỗi', cx, cy + Math.max(25, Math.round(rx * 0.2)));
-    }
-  }
-
-  function updateBarControls() {
-    document.querySelectorAll('#modeGroup .toggle-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.mode === barMode);
-    });
-    scaleGroup.style.display = (barMode === 'errors' && ERR_DATA.length) ? 'flex' : 'none';
-    barTitle.textContent = barMode === 'errors' ? 'Nguồn lỗi phát hiện (Cột 3D)' : 'Chỉ số sức khỏe phần cứng (3D)';
-  }
-
-  function drawBars() {
-    const { ctx, w, h } = sizeCanvas(barCanvas);
-    ctx.clearRect(0, 0, w, h);
-    barHitBoxes = [];
-
-    const items = barMode === 'errors' ? ERR_DATA : HEALTH_DATA;
-    if (!items.length) {
-      ctx.fillStyle = '#4ade80';
-      ctx.font = '600 14px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('✔ Không có sự kiện lỗi để hiển thị', w / 2, h / 2);
-      return;
-    }
-
-    const isErr = barMode === 'errors';
-    const n = items.length;
-    const maxVal = isErr ? Math.max(...items.map(d => d.y), 1) : 100;
-    const padL = 44;
-    const padB = 56;
-    const approxSlot = Math.max(30, (w - padL - 26) / n);
-    const barW = Math.max(15, Math.min(48, approxSlot * 0.54));
-    const dx = Math.round(barW * 0.34);
-    const dy = -Math.round(barW * 0.24);
-    const padR = Math.max(20, dx + 14);
-    const padT = Math.max(38, Math.abs(dy) + 26);
-    const plotW = Math.max(60, w - padL - padR);
-    const plotH = Math.max(80, h - padT - padB);
-    const baseY = padT + plotH;
-    const slotW = plotW / n;
-
-    ctx.fillStyle = 'rgba(255,255,255,0.03)';
-    ctx.beginPath();
-    ctx.moveTo(padL, baseY);
-    ctx.lineTo(padL + dx, baseY + dy);
-    ctx.lineTo(padL + plotW + dx, baseY + dy);
-    ctx.lineTo(padL + plotW, baseY);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.font = '10px ui-monospace, monospace';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    for (let i = 0; i <= 4; i++) {
-      const t = i / 4;
-      const y = baseY - t * plotH;
-      ctx.strokeStyle = i === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(padL + dx, y + dy);
-      ctx.lineTo(padL + plotW + dx, y + dy);
-      ctx.stroke();
-
-      let tickVal = 0;
-      if (t > 0) {
-        tickVal = (isErr && scaleMode === 'log') ? Math.pow(maxVal + 1, t) - 1 : maxVal * t;
-      }
-      ctx.fillStyle = '#8b949e';
-      ctx.fillText(isErr ? fmtNum(tickVal) : `${Math.round(tickVal)}%`, padL - 7, y);
-    }
-
-    items.forEach((d, idx) => {
-      const isAct = (isErr && d.id === activeCat) || (!isErr && idx === activeBarIdx) || (!isErr && activeCat && d.cat === activeCat);
-      const ratio = (isErr && scaleMode === 'log')
-        ? Math.log10(d.y + 1) / Math.log10(maxVal + 1)
-        : Math.min(1, d.y / maxVal);
-      const barH = Math.max(d.y > 0 ? 6 : 2, ratio * plotH);
-      const x = padL + idx * slotW + (slotW - barW) / 2 - dx * 0.25;
-      const topY = baseY - barH;
-
-      barHitBoxes.push({ idx, item: d, x: x - 4, y: topY + dy - 16, w: barW + dx + 8, h: (baseY - topY) - dy + 22 });
-
-      const glow = ctx.createRadialGradient(x + barW / 2, baseY + 3, 2, x + barW / 2, baseY + 3, barW * 0.85);
-      glow.addColorStop(0, isAct ? 'rgba(0,245,212,0.35)' : 'rgba(255,255,255,0.08)');
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(x - 10, baseY - 2, barW + dx + 20, 14);
-
-      if (isAct) { ctx.save(); ctx.shadowColor = d.color; ctx.shadowBlur = 18; }
-
-      const fg = ctx.createLinearGradient(x, topY, x, baseY);
-      fg.addColorStop(0, shade(d.color, isAct ? 0.30 : 0.14));
-      fg.addColorStop(0.55, d.color);
-      fg.addColorStop(1, shade(d.color, -0.35));
-      ctx.fillStyle = fg;
-      ctx.fillRect(x, topY, barW, barH);
-
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(x, topY, 2, barH);
-
-      ctx.fillStyle = shade(d.color, isAct ? -0.18 : -0.40);
-      ctx.beginPath();
-      ctx.moveTo(x + barW, topY);
-      ctx.lineTo(x + barW + dx, topY + dy);
-      ctx.lineTo(x + barW + dx, baseY + dy);
-      ctx.lineTo(x + barW, baseY);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = shade(d.color, isAct ? 0.48 : 0.32);
-      ctx.beginPath();
-      ctx.moveTo(x, topY);
-      ctx.lineTo(x + dx, topY + dy);
-      ctx.lineTo(x + barW + dx, topY + dy);
-      ctx.lineTo(x + barW, topY);
-      ctx.closePath();
-      ctx.fill();
-
-      if (isAct) ctx.restore();
-
-      const valTxt = isErr ? fmtNum(d.y) : `${d.y}${d.unit || '%'}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillStyle = isAct ? '#ffffff' : '#dbe5f0';
-      ctx.font = `${isAct ? '700' : '600'} 10.5px system-ui, sans-serif`;
-      ctx.fillText(valTxt, x + (barW + dx) / 2, topY + dy - 4);
-
-      const lbl = isErr
-        ? d.name.replace('Log: ', '').replace(' (nhỏ lẻ)', '').replace(' / ', '/').slice(0, 12)
-        : (d.short || d.name).slice(0, 11);
-      ctx.save();
-      ctx.translate(x + barW / 2, baseY + 11);
-      ctx.rotate(-0.36);
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = isAct ? '#00f5d4' : '#c9d1d9';
-      ctx.font = `${isAct ? '700' : '500'} 10.5px system-ui, sans-serif`;
-      ctx.fillText(lbl, 4, 4);
-      ctx.restore();
-    });
-  }
-
-  function hitPie(clientX, clientY) {
-    if (!pieGeom) return null;
-    const rect = pieCanvas.getBoundingClientRect();
-    const mx = clientX - rect.left;
-    const my = clientY - rect.top;
-    const { cx, cy, rx, irx, tilt, depth, slices } = pieGeom;
-
-    const testRing = (offsetY) => {
-      const dx = mx - cx;
-      const dy = (my - offsetY) / tilt;
-      const r = Math.hypot(dx, dy);
-      if (r >= irx && r <= rx + 6) {
-        const ang = Math.atan2(dy, dx);
-        for (const sl of slices) {
-          if (normAngle(ang - sl.start) <= sl.span + 0.0001) return sl.d;
-        }
-      }
-      return null;
-    };
-
-    let hit = testRing(cy);
-    if (!hit && my >= cy && my <= cy + depth + rx * tilt) {
-      hit = testRing(cy + depth * 0.55);
-      if (hit && (my - (cy + depth * 0.55)) / tilt < 0) hit = null;
-    }
-    return hit;
-  }
-
-  pieCanvas.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; });
-  window.addEventListener('mouseup', () => { dragging = false; });
-  pieCanvas.addEventListener('mousemove', e => {
-    if (dragging) {
-      rotation = normAngle(rotation + (e.clientX - lastX) * 0.012);
-      lastX = e.clientX;
-      drawDonut();
-      tooltip.style.display = 'none';
-      return;
-    }
-    const d = hitPie(e.clientX, e.clientY);
-    if (d) {
-      setActiveCat(d.id);
-      if (ERR_DATA.length) {
-        showTooltip(e, d.name, d.color, [
-          `Tỷ lệ: <span class="tt-pct">${fmtPct(d.pct)}</span>`,
-          `Tổng: <b>${fmtNum(d.y)}</b> (-b -1: ${d.prev} | -b 0: ${d.curr})`
-        ]);
-      } else {
-        showTooltip(e, d.name, d.color, [`Điểm sức khỏe: <span class="tt-pct">${SCORE}/100</span>`]);
-      }
-    } else {
-      setActiveCat('');
-      tooltip.style.display = 'none';
-    }
-  });
-  pieCanvas.addEventListener('mouseleave', () => { setActiveCat(''); tooltip.style.display = 'none'; });
-
-  barCanvas.addEventListener('mousemove', e => {
-    const rect = barCanvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const hit = barHitBoxes.find(hb => mx >= hb.x && mx <= hb.x + hb.w && my >= hb.y && my <= hb.y + hb.h);
-    if (hit) {
-      const d = hit.item;
-      if (barMode === 'errors') {
-        setActiveCat(d.id);
-        showTooltip(e, d.name, d.color, [
-          `Sự kiện: <b>${fmtNum(d.y)}</b> (<span class="tt-pct">${fmtPct(d.pct)}</span>)`,
-          `-b -1: <b>${d.prev}</b> | -b 0: <b>${d.curr}</b>`
-        ]);
-      } else {
-        activeBarIdx = hit.idx;
-        drawBars();
-        showTooltip(e, d.name, d.color, [
-          `Giá trị: <span class="tt-pct">${d.y}${d.unit || '%'}</span>`,
-          d.detail || ''
-        ]);
-      }
-    } else {
-      activeBarIdx = -1;
-      setActiveCat('');
-      tooltip.style.display = 'none';
-      drawBars();
-    }
-  });
-  barCanvas.addEventListener('mouseleave', () => {
-    activeBarIdx = -1;
-    setActiveCat('');
-    tooltip.style.display = 'none';
-  });
-
-  document.querySelectorAll('[data-cat]').forEach(el => {
-    if (el.classList.contains('leg-item')) return;
-    el.addEventListener('mouseenter', () => setActiveCat(el.dataset.cat));
-    el.addEventListener('mouseleave', () => setActiveCat(''));
-  });
-
-  document.querySelectorAll('#modeGroup .toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      barMode = btn.dataset.mode;
-      activeBarIdx = -1;
-      updateBarControls();
-      drawBars();
-    });
-  });
-  document.querySelectorAll('#scaleGroup .toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      scaleMode = btn.dataset.scale;
-      document.querySelectorAll('#scaleGroup .toggle-btn').forEach(b => b.classList.toggle('active', b === btn));
-      drawBars();
-    });
-  });
-  document.querySelectorAll('#tabGroup .toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tab = btn.dataset.tab;
-      document.querySelectorAll('#tabGroup .toggle-btn').forEach(b => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
-    });
-  });
-
-  const copyBtn = document.getElementById('copyBtn');
-  copyBtn.addEventListener('click', () => {
-    const done = () => {
-      copyBtn.textContent = 'Đã chép!';
-      setTimeout(() => { copyBtn.textContent = 'Sao chép'; }, 1600);
-    };
+  function copyStr(txt, onOk) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(COPY_TEXT).then(done).catch(() => fallbackCopy(done));
+      navigator.clipboard.writeText(txt).then(onOk).catch(() => fallback(txt, onOk));
     } else {
-      fallbackCopy(done);
+      fallback(txt, onOk);
     }
-  });
-  function fallbackCopy(cb) {
+  }
+  function fallback(txt, onOk) {
     const ta = document.createElement('textarea');
-    ta.value = COPY_TEXT;
+    ta.value = txt;
     ta.style.position = 'fixed'; ta.style.left = '-9999px';
     document.body.appendChild(ta); ta.select();
     try { document.execCommand('copy'); } catch (e) {}
     document.body.removeChild(ta);
-    cb();
+    onOk();
   }
 
-  function renderAll() {
-    updateBarControls();
-    drawDonut();
-    drawBars();
-  }
+  const copyBtn = document.getElementById('copyReportBtn');
+  copyBtn.addEventListener('click', () => {
+    copyStr(COPY_TEXT, () => {
+      copyBtn.textContent = 'Đã chép!';
+      setTimeout(() => { copyBtn.textContent = 'Sao chép'; }, 1500);
+    });
+  });
+  document.getElementById('printBtn').addEventListener('click', () => window.print());
 
-  window.addEventListener('resize', renderAll);
-  if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(renderAll);
-    ro.observe(pieCanvas.parentElement);
-    ro.observe(barCanvas.parentElement);
+  document.querySelectorAll('.mini-copy').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cmd = btn.getAttribute('data-cmd') || '';
+      copyStr(cmd, () => {
+        const old = btn.textContent;
+        btn.textContent = 'OK!';
+        setTimeout(() => { btn.textContent = old; }, 1200);
+      });
+    });
+  });
+
+  // Lọc mức độ lỗi
+  document.querySelectorAll('#sevFilter .pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const sev = btn.dataset.sev;
+      document.querySelectorAll('#sevFilter .pill-btn').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('#issueList .issue-card').forEach(card => {
+        card.style.display = (sev === 'all' || card.dataset.sev === sev) ? 'flex' : 'none';
+      });
+    });
+  });
+
+  // Chuyển tab cột phải
+  function switchTab(tab) {
+    document.querySelectorAll('#rightTabs .pill-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'rt-' + tab));
   }
-  renderAll();
+  document.querySelectorAll('#rightTabs .pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Lọc log theo nhóm/nguồn lỗi
+  function filterLogs(cat) {
+    document.querySelectorAll('#logFilters .pill-btn').forEach(b => b.classList.toggle('active', b.dataset.logcat === cat));
+    document.querySelectorAll('#logBox .log-ln').forEach(ln => {
+      ln.style.display = (cat === 'all' || ln.dataset.logcat === cat) ? 'block' : 'none';
+    });
+  }
+  document.querySelectorAll('#logFilters .pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => filterLogs(btn.dataset.logcat));
+  });
+  document.querySelectorAll('.err-link').forEach(el => {
+    el.addEventListener('click', () => {
+      const cat = el.dataset.filterCat || 'all';
+      switchTab('logs');
+      const hasBtn = Array.from(document.querySelectorAll('#logFilters .pill-btn')).some(b => b.dataset.logcat === cat);
+      filterLogs(hasBtn ? cat : 'all');
+      if (!hasBtn && cat !== 'all') {
+        document.querySelectorAll('#logBox .log-ln').forEach(ln => {
+          ln.style.display = (ln.dataset.logcat === cat) ? 'block' : 'none';
+        });
+      }
+    });
+  });
 })();
 </script>
 </body>
 </html>
 """
 
-advice_block = ""
-if advice_rows_html:
-    advice_block = f'<div><div class="sec-title"><span class="step">5</span>Ý kiến & Đề xuất xử lý</div><div class="item-list">{"".join(advice_rows_html)}</div></div>'
-
-crash_block = ""
-if crash_table_html:
-    crash_block = (
-        '<div><div class="sec-title">Tiến trình crash / segfault</div>'
-        '<table><thead><tr><th>Tiến trình</th><th class="num">Số lần</th></tr></thead>'
-        f'<tbody>{"".join(crash_table_html)}</tbody></table></div>'
-    )
-
-subtitle = f"{hostname} • {os_name} • Kernel {kernel} ({arch}) • {cpu_model} • {now_str}"
+subtitle = f"{hostname} • {os_name} • Kernel {kernel} ({arch}) • Uptime {uptime_str} • {now_str}"
 html_out = (
     html_template
     .replace("__HOST__", html.escape(hostname))
     .replace("__SUBTITLE__", html.escape(subtitle))
     .replace("__SCORE__", str(score))
-    .replace("__SCORE_NUM__", str(score))
-    .replace("__VERDICT_COL__", verdict_col)
-    .replace("__VERDICT_COL_JSON__", json.dumps(verdict_col))
-    .replace("__VERDICT_JSON__", json.dumps(verdict, ensure_ascii=False))
-    .replace("__DISK_COUNT__", f"{len(disks)} ổ")
-    .replace("__ERR_TOTAL__", fmt_num(total_err_events))
-    .replace("__MAX_TEMP__", f"{max_temp:.0f}°C" if max_temp > 0 else "N/A")
-    .replace("__BAR_SEGMENTS__", bar_segments)
-    .replace("__DISK_ROWS_OVERVIEW__", "".join(disk_rows_overview) or '<tr><td colspan="3">Không tìm thấy ổ đĩa vật lý</td></tr>')
-    .replace("__CPU_MODEL__", html.escape(cpu_model))
-    .replace("__CPU_CORES__", f"{physical_cores}C / {logical_cpus}T (L3 {l3_cache})")
-    .replace("__CPU_LOAD__", f"{cpu_usage:.1f}% ({load_str})")
-    .replace("__CPU_FREQ__", html.escape(freq_short))
-    .replace("__CPU_TEMP__", html.escape(cpu_temp_str))
-    .replace("__CPU_TEMP_CLS__", cpu_temp_cls)
-    .replace("__CPU_GOV__", html.escape(cpu_gov))
-    .replace("__RAM_USED__", f"{ram_used_mb:,} / {ram_total_mb:,} MB ({ram_pct:.1f}%)")
-    .replace("__RAM_AVAIL_CACHE__", f"{ram_avail_mb:,} / {ram_cache_mb:,} MB")
-    .replace("__RAM_HW_SHORT__", html.escape(ram_hw_short))
-    .replace("__SWAP_INFO__", f"{swap_used_mb:,} / {swap_total_mb:,} MB ({swap_pct:.1f}%)")
-    .replace("__EARLYOOM__", "Bật" if earlyoom_active else "Tắt")
-    .replace("__PREV_BOOT_INFO__", "Không có log" if not has_prev else ("Tắt nóng!" if abnormal_shutdown else "Tắt sạch"))
-    .replace("__FAILED_INFO__", f"{len(failed_names)} lỗi" if failed_names else "0 lỗi")
-    .replace("__UPTIME__", html.escape(uptime_str))
-    .replace("__ISSUE_COUNT__", str(len(issues)))
-    .replace("__ISSUE_ROWS__", "".join(issue_rows_html))
-    .replace("__ADVICE_BLOCK__", advice_block)
-    .replace("__DISK_ROWS_DEEP__", "".join(disk_rows_deep) or '<div class="sub">Không có ổ đĩa vật lý</div>')
-    .replace("__PART_ROWS__", "".join(part_rows_html) or '<tr><td colspan="3">Không đọc được phân vùng</td></tr>')
-    .replace("__RAM_STICK_ROWS__", "".join(ram_stick_rows_html) or '<tr><td colspan="3">Không đọc được chi tiết DMI (thiếu dmidecode hoặc chạy trên VM)</td></tr>')
-    .replace("__SWAP_DEVS__", html.escape(swap_rows_str))
-    .replace("__TOP_CPU_ROWS__", "".join(top_cpu_rows) or '<tr><td colspan="3">N/A</td></tr>')
-    .replace("__TOP_RAM_ROWS__", "".join(top_ram_rows) or '<tr><td colspan="3">N/A</td></tr>')
-    .replace("__SENSOR_ROWS__", "".join(sensor_rows_html) or '<tr><td colspan="2">Không đọc được cảm biến</td></tr>')
-    .replace("__ERR_ROWS__", "".join(err_table_html) or '<tr><td colspan="4">Không phát hiện nhóm lỗi nào</td></tr>')
-    .replace("__CRASH_BLOCK__", crash_block)
-    .replace("__LOG_HTML__", "".join(log_lines_html) or '<div class="log-ln">Không có dòng log lỗi nào khớp mẫu.</div>')
-    .replace("__ERR_JSON__", json.dumps(err_items, ensure_ascii=False).replace("</", "<\\/"))
-    .replace("__HEALTH_JSON__", json.dumps(health_bars, ensure_ascii=False).replace("</", "<\\/"))
+    .replace("__OVERALL_BADGE_CLS__", badge_cls(overall_status))
+    .replace("__OVERALL_VERDICT__", overall_verdict)
+    .replace("__DISK_BADGE_CLS__", badge_cls(disk_overall_status))
+    .replace("__DISK_VERDICT__", disk_overall_label)
+    .replace("__RAM_BADGE_CLS__", badge_cls(ram_status))
+    .replace("__RAM_VERDICT__", ram_verdict)
+    .replace("__CPU_BADGE_CLS__", badge_cls(cpu_status))
+    .replace("__CPU_VERDICT__", cpu_verdict)
+    .replace("__DISK_CARD_BODY__", disk_card_body)
+    .replace("__RAM_RING__", ram_ring)
+    .replace("__RAM_BAR__", ram_bar)
+    .replace("__RAM_GRID__", ram_grid)
+    .replace("__RAM_STICKS__", ram_sticks_html)
+    .replace("__TOP_RAM__", top_ram_html)
+    .replace("__CPU_RING__", cpu_ring)
+    .replace("__CPU_BAR__", cpu_bar)
+    .replace("__CPU_GRID__", cpu_grid)
+    .replace("__TOP_CPU__", top_cpu_html)
+    .replace("__CNT_ALL__", str(len(issues)))
+    .replace("__CNT_CRIT__", str(cnt_crit))
+    .replace("__CNT_WARN__", str(cnt_warn))
+    .replace("__CNT_INFO__", str(cnt_info))
+    .replace("__ISSUE_CARDS__", "".join(issue_cards))
+    .replace("__ERR_TOTAL__", f"{total_err_events:,} dòng")
+    .replace("__ERR_STACK_BAR__", err_stack_bar)
+    .replace("__ERR_ROWS_2D__", err_rows_html)
+    .replace("__BOOT_CHIPS__", boot_chips)
+    .replace("__CRASH_SECTION__", crash_section)
+    .replace("__LOG_FILTERS__", "".join(log_filter_btns))
+    .replace("__LOG_LINES__", "".join(log_lines_html) or '<div class="empty-msg">Không có dòng log lỗi khớp mẫu.</div>')
+    .replace("__SENSOR_ROWS__", "".join(sensor_rows) or '<tr><td colspan="3" class="muted">Không đọc được cảm biến</td></tr>')
+    .replace("__PART_ROWS__", "".join(part_rows_all) or '<tr><td colspan="3" class="muted">Không đọc được phân vùng</td></tr>')
+    .replace("__SWAP_ROWS__", "".join(swap_rows_all) or '<tr><td colspan="3" class="muted">Không có thiết bị Swap</td></tr>')
     .replace("__COPY_TEXT_JSON__", json.dumps(copy_text, ensure_ascii=False).replace("</", "<\\/"))
 )
 
 pathlib.Path(report_file).write_text(html_out, encoding="utf-8")
 os.chmod(report_file, 0o644)
-print(f"\n\033[1;32mĐã xuất báo cáo SysDiag 3D:\033[0m {report_file}")
+print(f"\n\033[1;32mĐã xuất báo cáo SysDiag 2D:\033[0m {report_file}")
 PYEOF
 
 if [ "$EUID" -eq 0 ] && [ "$REAL_USER" != "root" ] && [ -f "$REPORT_FILE" ]; then
     chown "$REAL_USER":"$(id -gn "$REAL_USER")" "$REPORT_FILE" 2>/dev/null || true
 fi
 
-# Mở cửa sổ báo cáo 3D đúng phiên desktop của user
+# Mở thành cửa sổ đồ họa độc lập
 if [ -f "$REPORT_FILE" ]; then
     URL="file://$REPORT_FILE"
     OPENED=0
@@ -2270,7 +2224,7 @@ if [ -f "$REPORT_FILE" ]; then
             if command -v "$br" >/dev/null 2>&1; then
                 sudo -u "$REAL_USER" env DISPLAY="$RUN_DISPLAY" WAYLAND_DISPLAY="$RUN_WAYLAND" \
                     XAUTHORITY="$RUN_XAUTH" XDG_RUNTIME_DIR="$RUN_XDG" DBUS_SESSION_BUS_ADDRESS="$RUN_DBUS" \
-                    "$br" --app="$URL" --start-maximized >/dev/null 2>&1 &
+                    "$br" --app="$URL" --new-window --window-size=1420,860 >/dev/null 2>&1 &
                 OPENED=1
                 break
             fi
@@ -2283,13 +2237,13 @@ if [ -f "$REPORT_FILE" ]; then
         fi
     elif [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
         if command -v google-chrome >/dev/null 2>&1; then
-            google-chrome --app="$URL" --start-maximized >/dev/null 2>&1 &
+            google-chrome --app="$URL" --new-window --window-size=1420,860 >/dev/null 2>&1 &
         elif command -v chromium >/dev/null 2>&1; then
-            chromium --app="$URL" --start-maximized >/dev/null 2>&1 &
+            chromium --app="$URL" --new-window --window-size=1420,860 >/dev/null 2>&1 &
         elif command -v chromium-browser >/dev/null 2>&1; then
-            chromium-browser --app="$URL" --start-maximized >/dev/null 2>&1 &
+            chromium-browser --app="$URL" --new-window --window-size=1420,860 >/dev/null 2>&1 &
         elif command -v brave-browser >/dev/null 2>&1; then
-            brave-browser --app="$URL" --start-maximized >/dev/null 2>&1 &
+            brave-browser --app="$URL" --new-window --window-size=1420,860 >/dev/null 2>&1 &
         elif command -v firefox >/dev/null 2>&1; then
             firefox --new-window "$URL" >/dev/null 2>&1 &
         elif command -v xdg-open >/dev/null 2>&1; then
