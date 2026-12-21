@@ -1262,7 +1262,7 @@ html_template = r"""<!DOCTYPE html>
     --border:#1f2b3a; --border2:#2a3a4d;
     --text:#e6edf3; --text2:#9aa8b8; --muted:#6b7a8c;
     --ok:#10b981; --warn:#f59e0b; --crit:#ef4444; --info:#38bdf8;
-    --accent:#10b981; --accent2:#06b6d4;
+    --accent:#3b82f6; --accent2:#22d3ee;
     --mono:'JetBrains Mono',ui-monospace,monospace;
   }
   [data-theme="light"]{
@@ -1270,7 +1270,7 @@ html_template = r"""<!DOCTYPE html>
     --border:#dce4ee; --border2:#c8d4e2;
     --text:#172334; --text2:#4c5c70; --muted:#718096;
     --ok:#059669; --warn:#b7791f; --crit:#dc2626; --info:#0284c7;
-    --accent:#059669; --accent2:#0284c7;
+    --accent:#2563eb; --accent2:#0891b2;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{min-height:100vh;overflow:auto;font-family:'Inter',system-ui,sans-serif;
@@ -1282,7 +1282,7 @@ html_template = r"""<!DOCTYPE html>
   .bento{overflow:visible}
 
   .logo{display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)}
-  .logo-mark{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+  .logo-mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#2563eb,#22d3ee);box-shadow:0 5px 18px rgba(37,99,235,.28);
     display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#04140c}
   .logo-txt b{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.2px}
   .logo-txt span{display:block;font-size:10px;color:var(--muted);font-family:var(--mono)}
@@ -1291,7 +1291,7 @@ html_template = r"""<!DOCTYPE html>
   .sb-title{font-size:9.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;
     color:var(--muted);padding-left:2px}
 
-  .score-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  .score-card{background:linear-gradient(145deg,var(--surface),var(--surface2));border:1px solid var(--border2);border-radius:16px;
     padding:14px;text-align:center;position:relative;overflow:hidden}
   .score-card::before{content:'';position:absolute;top:-40%;right:-40%;width:120%;height:120%;
     background:radial-gradient(circle,var(--accent) 0%,transparent 70%);opacity:.12;pointer-events:none}
@@ -1328,7 +1328,8 @@ html_template = r"""<!DOCTYPE html>
   .act-btn.primary{background:var(--accent);color:#04140c;border-color:var(--accent)}
   .act-btn.primary:hover{background:#0ea570}
 
-  .theme-toggle{border:1px solid var(--border2);background:var(--surface);color:var(--text);padding:8px 12px;border-radius:9px;cursor:pointer;font:600 11px Inter,sans-serif}
+  .theme-toggle{border:1px solid var(--border2);background:linear-gradient(135deg,var(--surface),var(--surface2));color:var(--text);padding:9px 14px;border-radius:10px;cursor:pointer;font:600 11px Inter,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.12);transition:all .18s}
+  .theme-toggle:hover{border-color:var(--accent);transform:translateY(-1px)}
   .theme-toggle:hover{border-color:var(--accent)}
   .top-bar{display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
   .top-bar h2{font-size:15px;font-weight:700;letter-spacing:-.2px}
@@ -1348,13 +1349,13 @@ html_template = r"""<!DOCTYPE html>
   .area-disk{grid-area:disk} .area-ram{grid-area:ram} .area-cpu{grid-area:cpu}
   .area-issues{grid-area:issues} .area-charts{grid-area:charts}
 
-  .panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  .panel{background:linear-gradient(155deg,var(--surface),color-mix(in srgb,var(--surface) 92%,var(--accent) 8%));border:1px solid var(--border);border-radius:16px;
     display:flex;flex-direction:column;min-height:0;overflow:hidden}
   .panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
-    padding:11px 14px;border-bottom:1px solid var(--border);flex-shrink:0}
+    padding:13px 15px;border-bottom:1px solid var(--border);flex-shrink:0}
   .panel-head h3{font-size:12px;font-weight:700;letter-spacing:.2px;
     display:flex;align-items:center;gap:8px}
-  .panel-head .ico{width:20px;height:20px;border-radius:6px;display:flex;
+  .panel-head .ico{width:25px;height:25px;border-radius:8px;display:flex;
     align-items:center;justify-content:center;font-size:11px;background:var(--surface2)}
   .panel-body{flex:1;min-height:0;overflow-y:auto;padding:12px 14px}
 
@@ -1508,6 +1509,36 @@ html_template = r"""<!DOCTYPE html>
 
   .ok-txt{color:var(--ok)} .warn-txt{color:var(--warn)} .crit-txt{color:var(--crit)}
   .muted{color:var(--muted)}
+
+  /* Dark Pro dashboard polish */
+  body{background:radial-gradient(ellipse at 82% -10%,rgba(37,99,235,.13),transparent 36%),var(--bg)}
+  .sidebar{background:linear-gradient(180deg,var(--bg2),var(--bg));position:sticky;top:0;height:100vh}
+  .main{padding:22px 24px;gap:16px}
+  .top-bar{padding:3px 0 12px;border-bottom:1px solid var(--border)}
+  .top-bar h2{font-size:18px;letter-spacing:-.45px}
+  .top-bar h2:before{content:' ';display:inline-block;width:4px;height:19px;margin-right:10px;vertical-align:-3px;border-radius:5px;background:linear-gradient(180deg,var(--accent),var(--accent2))}
+  .host-pill{box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+  .bento{gap:13px}
+  .panel{box-shadow:0 8px 26px rgba(0,0,0,.12);transition:border-color .18s,transform .18s,box-shadow .18s}
+  .panel:hover{border-color:var(--border2);box-shadow:0 12px 30px rgba(0,0,0,.18);transform:translateY(-1px)}
+  .panel-head{background:linear-gradient(90deg,rgba(59,130,246,.055),transparent 70%)}
+  .panel-head .ico{background:rgba(59,130,246,.12);color:var(--accent2)}
+  .metric-big .num{text-shadow:0 0 22px color-mix(in srgb,currentColor 22%,transparent)}
+  .bar{height:8px;border:1px solid var(--border)}
+  .bar-lg{height:11px}
+  .disk-block,.issue,.kv>div,.chip{border-radius:10px}
+  .act-btn{padding:10px 12px;border-radius:10px}
+  .act-btn.primary{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:white;box-shadow:0 5px 16px rgba(37,99,235,.2)}
+  .act-btn.primary:hover{filter:brightness(1.1);background:linear-gradient(135deg,#1d4ed8,#0e7490)}
+  .tab.active{color:var(--accent2);border-top:2px solid var(--accent);padding-top:5px}
+  .pill.active{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:white}
+  .score-card{box-shadow:0 10px 28px rgba(0,0,0,.14)}
+  .score-num{font-size:48px;text-shadow:0 0 28px color-mix(in srgb,var(--accent) 24%,transparent)}
+  [data-theme="light"] body{background:radial-gradient(ellipse at 82% -10%,rgba(37,99,235,.08),transparent 38%),var(--bg)}
+  [data-theme="light"] .panel{box-shadow:0 7px 22px rgba(35,55,80,.055)}
+  [data-theme="light"] .panel:hover{box-shadow:0 10px 26px rgba(35,55,80,.09)}
+  @media(max-width:1050px){.sidebar{position:relative;height:auto}.main{padding:16px}}
+  @media(max-width:760px){.main{padding:12px}.top-bar h2{font-size:16px}}
   @media(max-width:1050px){.app{grid-template-columns:230px minmax(0,1fr)}.bento{grid-template-columns:1fr 1fr;grid-template-areas:"disk ram" "cpu cpu" "issues issues" "charts charts"}.area-disk,.area-issues,.area-charts{grid-column:auto}}
   @media(max-width:760px){.app{display:block}.sidebar{position:relative;max-height:none}.main{padding:12px}.bento{display:flex;flex-direction:column}.top-bar{align-items:flex-start;flex-direction:column}.modal textarea{width:82vw}}
 </style>
@@ -1518,8 +1549,8 @@ html_template = r"""<!DOCTYPE html>
     <div class="logo">
       <div class="logo-mark">⚡</div>
       <div class="logo-txt">
-        <b>SysDiag</b>
-        <span>v3.0 · advanced diagnostics</span>
+        <b>SYSDIAG</b>
+        <span>v3.0 · DARK PRO EDITION</span>
       </div>
     </div>
 
@@ -1568,7 +1599,7 @@ html_template = r"""<!DOCTYPE html>
 
   <main class="main">
     <div class="top-bar">
-      <h2>Bảng điều khiển hệ thống</h2>
+      <h2>System Health Dashboard</h2>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="host-pill"><span class="live"></span>__OS__ · __HOST__</div><button class="theme-toggle" id="themeToggle" type="button">☀ / ☾ Giao diện</button></div>
     </div>
 
