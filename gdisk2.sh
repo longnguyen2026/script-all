@@ -208,27 +208,8 @@ def parse_psi(path):
     if mf: out["full10"] = float(mf.group(1))
     return out
 
-def svg_ring(pct, color, label_top, label_sub="", size=68, stroke=7):
-    pct_c = max(0.0, min(100.0, float(pct)))
-    r = (size - stroke) / 2.0
-    circ = 2.0 * math.pi * r
-    dash = circ * (pct_c / 100.0)
-    cx = size / 2.0
-    ty = cx + (1 if not label_sub else -4)
-    sub_svg = ""
-    if label_sub:
-        sub_svg = (f'<text x="{cx:.1f}" y="{cx + 10.5:.1f}" text-anchor="middle" '
-                   f'fill="#94a3b8" font-size="8.8" font-weight="600">{html.escape(label_sub)}</text>')
-    fsize = 13.5 if size >= 64 else 11.5
-    return (f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" class="ring-svg">'
-            f'<circle cx="{cx:.1f}" cy="{cx:.1f}" r="{r:.2f}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="{stroke}"/>'
-            f'<circle cx="{cx:.1f}" cy="{cx:.1f}" r="{r:.2f}" fill="none" stroke="{color}" stroke-width="{stroke}" '
-            f'stroke-linecap="round" stroke-dasharray="{dash:.2f} {circ:.2f}" transform="rotate(-90 {cx:.1f} {cx:.1f})"/>'
-            f'<text x="{cx:.1f}" y="{ty:.1f}" text-anchor="middle" dominant-baseline="middle" fill="#f1f5f9" '
-            f'font-size="{fsize}" font-weight="800">{html.escape(label_top)}</text>{sub_svg}</svg>')
-
 def badge_cls(s): return "ok" if s == "ok" else ("warn" if s == "warn" else "crit")
-def color_for(s): return "#22c55e" if s == "ok" else ("#eab308" if s == "warn" else "#ef4444")
+def color_for(s): return "#10b981" if s == "ok" else ("#f59e0b" if s == "warn" else "#ef4444")
 
 hostname = read_txt(wd / "hostname.txt", "unknown")
 kernel = read_txt(wd / "kernel.txt", "unknown")
@@ -1056,12 +1037,10 @@ for idx, it in enumerate(issues, 1):
     print(f"  {idx}. {scol}[{it['tag']}]\033[0m {it['title']}")
     print(f"     -> Nên làm: {it['action']}")
 
-# ===== HTML =====
+# ===== HTML FRAGMENTS =====
 disk_cards_html = []
 for d in disks:
-    col = color_for(d["disk_status"])
-    ring = svg_ring(d["disk_score"], col, f"{d['disk_score']}", "điểm", size=54, stroke=6)
-    bcls = badge_cls(d["disk_status"])
+    col = color_for(d["disk_status"]); bcls = badge_cls(d["disk_status"])
     cycles_txt = f"{d['cycles']:,}" if d["cycles"] is not None else "N/A"
     temp_txt = f"{d['temp']}°C" if d["temp"] is not None else "N/A"
     life_txt = f"~{d['life_left']}%" if d["life_left"] is not None else "N/A"
@@ -1076,26 +1055,21 @@ for d in disks:
         attr_extra_k, attr_extra_v = "Tuổi thọ SSD", life_txt
     part_bars = []
     for pt in d["parts"][:4]:
-        pcol = "#ef4444" if pt["used_pct"] >= 95 else ("#eab308" if pt["used_pct"] >= 85 else "#38bdf8")
+        pcol = "#ef4444" if pt["used_pct"] >= 95 else ("#f59e0b" if pt["used_pct"] >= 85 else "#38bdf8")
         part_bars.append(
-            f'<div class="mini-bar-wrap">'
-            f'<div class="mini-bar-lbl"><code>{html.escape(pt["mount"])}</code> '
-            f'<span class="muted">({html.escape(pt["fstype"])})</span>'
-            f'<span class="right">{fmt_bytes(pt["used_b"])} / {fmt_bytes(pt["total_b"])} (<b>{pt["used_pct"]:.0f}%</b>)</span></div>'
-            f'<div class="bar-track thin"><div class="bar-fill" style="width:{min(100, pt["used_pct"]):.1f}%;background:{pcol}"></div></div>'
-            f'</div>')
+            f'<div class="part-row"><div class="part-lbl"><code>{html.escape(pt["mount"])}</code>'
+            f'<span class="r">{fmt_bytes(pt["used_b"])} / {fmt_bytes(pt["total_b"])} · {pt["used_pct"]:.0f}%</span></div>'
+            f'<div class="bar"><div class="bar-seg" style="width:{min(100, pt["used_pct"]):.1f}%;background:{pcol}"></div></div></div>')
     disk_cards_html.append(
-        f'<div class="disk-item">'
-        f'<div class="disk-top">{ring}<div class="disk-head-info">'
-        f'<div class="disk-title-row"><b>{html.escape(d["dev"])}</b> '
-        f'<span class="muted">{html.escape(d["size"])} • {html.escape(d["kind"])}</span>'
-        f'<span class="badge {bcls} ml-auto">{html.escape(d["health_label"])}</span></div>'
+        f'<div class="disk-block">'
+        f'<div class="disk-top"><span class="name">{html.escape(d["dev"])}</span>'
+        f'<span class="size">{html.escape(d["size"])} · {html.escape(d["kind"])}</span>'
+        f'<span class="st {bcls}">{html.escape(d["health_label"])}</span></div>'
         f'<div class="disk-model">{html.escape(d["model"])}</div>'
-        f'<div class="bad-line">{html.escape(bad_detail)}</div>'
-        f'</div></div>'
-        f'<div class="kv-grid cols4">'
-        f'<div><span>Giờ chạy / Bật</span><b>{html.escape(fmt_hours(d["poh"]))} / {cycles_txt}</b></div>'
-        f'<div><span>Nhiệt độ</span><b>{temp_txt}</b></div>'
+        f'<div class="disk-bad">{html.escape(bad_detail)}</div>'
+        f'<div class="disk-grid">'
+        f'<div><span>Giờ / Bật</span><b>{html.escape(fmt_hours(d["poh"]))} / {cycles_txt}</b></div>'
+        f'<div><span>Nhiệt</span><b>{temp_txt}</b></div>'
         f'<div><span>{html.escape(attr_extra_k)}</span><b>{html.escape(attr_extra_v)}</b></div>'
         f'<div><span>Ghi / Đọc</span><b>{html.escape(rw_txt)}</b></div>'
         f'<div><span>Serial</span><b>{html.escape(d["serial"])}</b></div>'
@@ -1103,14 +1077,13 @@ for d in disks:
         f'<div><span>Giao tiếp</span><b>{html.escape(d["iface"])}</b></div>'
         f'<div><span>Self-test</span><b>{html.escape(d["selftest"])}</b></div>'
         f'</div>{"".join(part_bars)}</div>')
-disk_card_body = "".join(disk_cards_html) or '<div class="empty-msg">Không tìm thấy ổ đĩa vật lý.</div>'
+disk_card_body = "".join(disk_cards_html) or '<div class="empty">Không tìm thấy ổ đĩa vật lý.</div>'
 
 ram_col = color_for(ram_status)
-ram_ring = svg_ring(ram_pct, ram_col, f"{ram_pct:.0f}%", "dùng", size=66, stroke=7)
 ram_bar = (
-    f'<div class="bar-track">'
-    f'<div class="bar-seg" style="width:{ram_pct:.1f}%;background:{ram_col}" title="Đang dùng: {ram_used_mb:,} MB ({ram_pct:.1f}%)"></div>'
-    f'<div class="bar-seg" style="width:{ram_reclaim_pct:.1f}%;background:#818cf8" title="Cache/Buffer thu hồi: {fmt_bytes(ram_reclaim_kb*1024)}"></div>'
+    f'<div class="bar bar-lg">'
+    f'<div class="bar-seg" style="width:{ram_pct:.1f}%;background:{ram_col}"></div>'
+    f'<div class="bar-seg" style="width:{ram_reclaim_pct:.1f}%;background:#818cf8"></div>'
     f'</div>'
     f'<div class="bar-legend">'
     f'<span><i style="background:{ram_col}"></i>Dùng {ram_used_mb:,} MB</span>'
@@ -1119,38 +1092,36 @@ ram_bar = (
     f'</div>')
 psi_mem_str = f"{psi_mem['some10']:.1f}% / {psi_mem['full10']:.1f}%" if psi_mem["ok"] else "N/A"
 ram_grid = (
-    f'<div class="kv-grid cols2">'
-    f'<div><span>Tổng / Slab</span><b>{ram_total_mb:,} MB ({ram_total_gb}G) • {ram_slab_mb:,} MB</b></div>'
-    f'<div><span>Cấu hình khe</span><b>{html.escape(ram_hw_short)}</b></div>'
-    f'<div><span>Swap / earlyoom</span><b>{swap_used_mb:,}/{swap_total_mb:,} MB • {"Bật" if earlyoom_active else "Tắt"}</b></div>'
-    f'<div><span>PSI Mem (10s) / OOM</span><b>{psi_mem_str} • {oom_total}</b></div>'
+    f'<div class="kv">'
+    f'<div><span>Tổng / Slab</span><b>{ram_total_mb:,} MB · {ram_slab_mb:,} MB</b></div>'
+    f'<div><span>Khe RAM</span><b>{html.escape(ram_hw_short)}</b></div>'
+    f'<div><span>Swap / earlyoom</span><b>{swap_used_mb:,}/{swap_total_mb:,} MB · {"Bật" if earlyoom_active else "Tắt"}</b></div>'
+    f'<div><span>PSI Mem / OOM</span><b>{psi_mem_str} · {oom_total}</b></div>'
     f'</div>')
 if ram_sticks:
     ram_sticks_html = "".join(
-        f'<div class="chip-line"><b>{html.escape(s["locator"])}</b> {html.escape(s["size"])} {html.escape(s["type"])} @ {html.escape(s["speed"])} <span class="muted">({html.escape(s["mfr"])})</span></div>'
+        f'<div class="chip-line"><b>{html.escape(s["locator"])}</b> · {html.escape(s["size"])} {html.escape(s["type"])} @ {html.escape(s["speed"])} <span class="muted">({html.escape(s["mfr"])})</span></div>'
         for s in ram_sticks[:4])
 else:
     ram_sticks_html = '<div class="muted xs">Không đọc được chi tiết thanh RAM qua DMI.</div>'
-
 top_ram_html = "".join(
     f'<li><code>{html.escape(p["cmd"])}</code><span>{fmt_bytes(p["rss_kb"]*1024)} ({p["mem"]}%)</span></li>'
     for p in top_ram) or '<li class="muted">N/A</li>'
 
 cpu_col = color_for(cpu_status)
-cpu_ring = svg_ring(cpu_usage, cpu_col, f"{cpu_usage:.0f}%", "CPU", size=66, stroke=7)
 cpu_bar = (
-    f'<div class="bar-track">'
-    f'<div class="bar-seg" style="width:{cpu_user_pct:.1f}%;background:#00d4b8" title="User: {cpu_user_pct:.1f}%"></div>'
-    f'<div class="bar-seg" style="width:{cpu_sys_pct:.1f}%;background:#a855f7" title="System/IRQ: {cpu_sys_pct:.1f}%"></div>'
-    f'<div class="bar-seg" style="width:{cpu_iow_pct:.1f}%;background:#f97316" title="I/O Wait: {cpu_iow_pct:.1f}%"></div>'
+    f'<div class="bar bar-lg">'
+    f'<div class="bar-seg" style="width:{cpu_user_pct:.1f}%;background:#10b981"></div>'
+    f'<div class="bar-seg" style="width:{cpu_sys_pct:.1f}%;background:#a855f7"></div>'
+    f'<div class="bar-seg" style="width:{cpu_iow_pct:.1f}%;background:#f97316"></div>'
     f'</div>'
     f'<div class="bar-legend">'
-    f'<span><i style="background:#00d4b8"></i>User {cpu_user_pct:.1f}%</span>'
+    f'<span><i style="background:#10b981"></i>User {cpu_user_pct:.1f}%</span>'
     f'<span><i style="background:#a855f7"></i>Sys {cpu_sys_pct:.1f}%</span>'
     f'<span><i style="background:#f97316"></i>IOwait {cpu_iow_pct:.1f}%</span>'
     f'<span><i style="background:rgba(255,255,255,0.18)"></i>Idle {cpu_idle_pct:.1f}%</span>'
     f'</div>')
-psi_cpu_str = f"CPU {psi_cpu['some10']:.1f}% • IO {psi_io['some10']:.1f}%" if (psi_cpu["ok"] or psi_io["ok"]) else "N/A"
+psi_cpu_str = f"CPU {psi_cpu['some10']:.1f}% · IO {psi_io['some10']:.1f}%" if (psi_cpu["ok"] or psi_io["ok"]) else "N/A"
 cpu_temp_cls = "crit-txt" if (cpu_temp or 0) >= 85 else ("warn-txt" if (cpu_temp or 0) >= 75 else "ok-txt")
 max_temp_cls = "crit-txt" if max_temp >= 85 else ("warn-txt" if max_temp >= 75 else "ok-txt")
 throttle_str = f"{pkg_throttle:,}" if pkg_throttle > 0 else ("Log " + str(throttle_log) if throttle_log > 0 else "0")
@@ -1158,11 +1129,11 @@ freq_disp = f"{cur_avg_mhz/1000:.2f}" + (f" / {max_mhz/1000:.2f} GHz" if max_mhz
 
 cpu_grid = (
     f'<div class="cpu-name">{html.escape(cpu_model)}</div>'
-    f'<div class="kv-grid cols2">'
-    f'<div><span>Nhân / Luồng / L3</span><b>{physical_cores}C / {logical_cpus}T • {html.escape(l3_cache)}</b></div>'
-    f'<div><span>Load Avg (1/5/15)</span><b>{html.escape(load_str)}</b></div>'
-    f'<div><span>Xung TB / Max / Gov</span><b>{html.escape(freq_disp)} • {html.escape(cpu_gov)}</b></div>'
-    f'<div><span>Temp CPU / Max</span><b class="{cpu_temp_cls}">{cpu_temp_disp}</b> / <b class="{max_temp_cls}">{max_temp:.0f}°C</b> <span class="muted">({html.escape(max_temp_src)})</span></div>'
+    f'<div class="kv">'
+    f'<div><span>Nhân / Luồng / L3</span><b>{physical_cores}C / {logical_cpus}T · {html.escape(l3_cache)}</b></div>'
+    f'<div><span>Load Avg</span><b>{html.escape(load_str)}</b></div>'
+    f'<div><span>Xung · Gov</span><b>{html.escape(freq_disp)} · {html.escape(cpu_gov)}</b></div>'
+    f'<div><span>Temp CPU / Max</span><b><span class="{cpu_temp_cls}">{cpu_temp_disp}</span> / <span class="{max_temp_cls}">{max_temp:.0f}°C</span></b></div>'
     f'<div><span>PSI (10s)</span><b>{html.escape(psi_cpu_str)}</b></div>'
     f'<div><span>Hạ xung nhiệt</span><b>{html.escape(throttle_str)}</b></div>'
     f'</div>')
@@ -1176,49 +1147,48 @@ for it in issues:
     sev = it["sev"]
     cmd_html = ""
     if it["cmd"]:
-        cmd_html = (f'<div class="cmd-row"><code>{html.escape(it["cmd"])}</code>'
-                    f'<button type="button" class="mini-copy" data-cmd="{html.escape(it["cmd"], quote=True)}">Chép</button></div>')
+        cmd_html = (f'<div class="cmd"><code>{html.escape(it["cmd"])}</code>'
+                    f'<button data-cmd="{html.escape(it["cmd"], quote=True)}">Chép</button></div>')
     issue_cards.append(
-        f'<div class="issue-card {sev}" data-sev="{sev}" data-cat="{html.escape(it["cat"])}">'
-        f'<div class="issue-top">'
-        f'<span class="badge {badge_cls("crit" if sev=="crit" else ("warn" if sev=="warn" else "info"))}">{sev_label_map[sev]}</span>'
+        f'<div class="issue {sev}">'
+        f'<div class="issue-head"><span class="issue-sev {sev}">{sev_label_map[sev]}</span>'
         f'<span class="issue-tag">{html.escape(it["tag"])}</span></div>'
         f'<div class="issue-title">{html.escape(it["title"])}</div>'
-        f'<div class="issue-line"><b>Bằng chứng:</b> {html.escape(it["evidence"])}</div>'
-        f'<div class="issue-line"><b>Ảnh hưởng:</b> {html.escape(it["impact"])}</div>'
-        f'<div class="issue-line adv"><b>Nên làm:</b> {html.escape(it["action"])}</div>'
+        f'<div class="issue-row"><span class="lbl">Bằng chứng</span>{html.escape(it["evidence"])}</div>'
+        f'<div class="issue-row"><span class="lbl">Ảnh hưởng</span>{html.escape(it["impact"])}</div>'
+        f'<div class="issue-row act"><span class="lbl">Nên làm</span>{html.escape(it["action"])}</div>'
         f'{cmd_html}</div>')
 if not issue_cards:
-    issue_cards.append('<div class="ok-banner">✔ Chưa phát hiện bad sector, quá tải RAM/CPU hay lỗi nghiêm trọng gây treo máy trong các nhật ký đã quét.</div>')
+    issue_cards.append('<div class="empty ok">✔ Chưa phát hiện bad sector, quá tải RAM/CPU hay lỗi nghiêm trọng gây treo máy.</div>')
 
 if err_items:
     err_stack_bar = "".join(
-        f'<div class="bar-seg err-link" data-filter-cat="{html.escape(x["id"])}" '
+        f'<div class="bar-seg" data-filter-cat="{html.escape(x["id"])}" '
         f'style="width:{max(x["pct"], 1.5):.2f}%;background:{x["color"]}" '
-        f'title="{html.escape(x["name"])}: {x["y"]:,} ({fmt_pct(x["pct"])})"></div>'
+        f'title="{html.escape(x["name"])}: {x["y"]:,}"></div>'
         for x in err_items)
     max_err_y = max(x["y"] for x in err_items) or 1
     err_rows_2d = []
     for x in err_items:
         w_pct = max(3.0, x["y"] / max_err_y * 100.0)
         err_rows_2d.append(
-            f'<div class="err-bar-row err-link" data-filter-cat="{html.escape(x["id"])}" title="Bấm để lọc log của mục này">'
-            f'<div class="eb-meta"><span class="eb-name"><i class="dot" style="background:{x["color"]}"></i>{html.escape(x["name"])}</span>'
-            f'<span class="eb-cnt"><b>{x["y"]:,}</b> <span class="muted">(-1: {x["prev"]} | 0: {x["curr"]})</span> <span class="pct-txt">{fmt_pct(x["pct"])}</span></span></div>'
-            f'<div class="bar-track thin"><div class="bar-fill" style="width:{w_pct:.1f}%;background:{x["color"]}"></div></div>'
-            f'</div>')
+            f'<div class="chart-row" data-filter-cat="{html.escape(x["id"])}">'
+            f'<div class="chart-meta"><span class="chart-name">'
+            f'<i class="sw" style="background:{x["color"]}"></i>{html.escape(x["name"])}</span>'
+            f'<span class="chart-cnt"><b>{x["y"]:,}</b> (-1: {x["prev"]} | 0: {x["curr"]}) · {fmt_pct(x["pct"])}</span></div>'
+            f'<div class="bar"><div class="bar-seg" style="width:{w_pct:.1f}%;background:{x["color"]}"></div></div></div>')
     err_rows_html = "".join(err_rows_2d)
 else:
-    err_stack_bar = '<div class="bar-seg" style="width:100%;background:#22c55e" title="0 sự kiện lỗi"></div>'
-    err_rows_html = '<div class="empty-msg ok-txt">Không ghi nhận dòng lỗi nghiêm trọng nào.</div>'
+    err_stack_bar = '<div class="bar-seg" style="width:100%;background:#10b981"></div>'
+    err_rows_html = '<div class="empty ok">Không ghi nhận dòng lỗi nghiêm trọng nào.</div>'
 
 boot_state_txt = "Không có log" if not has_prev else ("Tắt nóng!" if abnormal_shutdown else "Tắt sạch")
 boot_state_cls = "crit-txt" if abnormal_shutdown else ("warn-txt" if not has_prev else "ok-txt")
 fail_txt = ", ".join(failed_names[:3]) + (f" (+{len(failed_names)-3})" if len(failed_names) > 3 else "") if failed_names else "0 lỗi"
 boot_chips = (
-    f'<div class="mini-chip"><span>Phiên trước (-b -1)</span><b class="{boot_state_cls}">{boot_state_txt}</b></div>'
-    f'<div class="mini-chip"><span>Dịch vụ systemd lỗi</span><b class="{"warn-txt" if failed_names else "ok-txt"}">{html.escape(fail_txt)}</b></div>'
-    f'<div class="mini-chip"><span>Lưu log bền vững</span><b class="{"ok-txt" if journal_persist else "warn-txt"}">{"Có" if journal_persist else "Chưa bật"}</b></div>')
+    f'<div class="chip"><span>Phiên trước</span><b class="{boot_state_cls}">{boot_state_txt}</b></div>'
+    f'<div class="chip"><span>Systemd lỗi</span><b class="{"warn-txt" if failed_names else "ok-txt"}">{html.escape(fail_txt)}</b></div>'
+    f'<div class="chip"><span>Lưu log</span><b class="{"ok-txt" if journal_persist else "warn-txt"}">{"Có" if journal_persist else "Chưa bật"}</b></div>')
 
 crash_section = ""
 if crash_procs:
@@ -1227,26 +1197,26 @@ if crash_procs:
                      f'<table class="compact-tbl"><thead><tr><th>Tiến trình</th><th class="num">Số lần</th></tr></thead><tbody>{c_rows}</tbody></table></div>')
 
 color_map = {x["id"]: x["color"] for x in err_items}
-log_filter_btns = ['<button type="button" class="pill-btn active" data-logcat="all">Tất cả</button>']
+log_filter_btns = ['<button type="button" class="pill active" data-logcat="all">Tất cả</button>']
 for x in err_items[:7]:
     short_nm = x["name"].replace("Log: ", "").replace(" (nhỏ lẻ)", "")[:14]
-    log_filter_btns.append(f'<button type="button" class="pill-btn" data-logcat="{html.escape(x["id"])}">{html.escape(short_nm)}</button>')
+    log_filter_btns.append(f'<button type="button" class="pill" data-logcat="{html.escape(x["id"])}">{html.escape(short_nm)}</button>')
 
 log_lines_html = []
 for sl in sample_logs:
     col = color_map.get(sl["cat"], META.get(sl["cat"], ("", "#38bdf8"))[1])
     log_lines_html.append(
-        f'<div class="log-ln" data-logcat="{html.escape(sl["cat"])}">'
-        f'<span class="log-tag" style="border-color:{col};color:{col}">{html.escape(sl["src"])}</span>'
+        f'<div class="log-item" data-logcat="{html.escape(sl["cat"])}">'
+        f'<span class="log-src" style="border-color:{col};color:{col}">{html.escape(sl["src"])}</span>'
         f'{html.escape(sl["line"])}</div>')
 
 sensor_rows = []
 for t in sorted(raw_temps, key=lambda x: x["temp"], reverse=True):
-    tc = "#ef4444" if t["temp"] >= 85 else ("#eab308" if t["temp"] >= 75 else "#22c55e")
+    tc = "#ef4444" if t["temp"] >= 85 else ("#f59e0b" if t["temp"] >= 75 else "#10b981")
     w = max(5.0, min(100.0, t["temp"]))
     sensor_rows.append(
         f'<tr><td>{html.escape(t["label"])}</td>'
-        f'<td style="width:90px"><div class="bar-track thin"><div class="bar-fill" style="width:{w:.0f}%;background:{tc}"></div></div></td>'
+        f'<td><div class="mini-bar"><div style="width:{w:.0f}%;background:{tc}"></div></div></td>'
         f'<td class="num" style="color:{tc};font-weight:700">{t["temp"]:.1f}°C</td></tr>')
 part_rows_all = [
     f'<tr><td><code>{html.escape(pt["mount"])}</code> <span class="muted">{html.escape(pt["fs"])}</span></td>'
@@ -1258,218 +1228,419 @@ swap_rows_all = [
     f'<td class="num">{fmt_bytes(sw["used_b"])} / {fmt_bytes(sw["size_b"])}</td></tr>'
     for sw in swap_devs]
 
+# ===== HTML TEMPLATE (THEME MỚI) =====
 html_template = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SysDiag 2D - __HOST__</title>
+<title>SysDiag · __HOST__</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-  :root { --bg0:#0b101a; --bg1:#111827; --card:#151d2e; --card2:#111827; --border:rgba(255,255,255,0.09); --text:#e6edf3; --muted:#8b949e; --accent:#00d4b8; }
-  * { box-sizing: border-box; }
-  html, body { margin:0; padding:0; height:100vh; overflow:hidden; font-family:'Segoe UI', system-ui, -apple-system, sans-serif; background:linear-gradient(160deg, var(--bg1), var(--bg0)); color:var(--text); font-size:12px; }
-  .wrap { display:flex; flex-direction:column; width:100%; height:100vh; padding:9px 11px; gap:8px; }
-  .header { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 12px; background:var(--card); border:1px solid var(--border); border-radius:11px; flex-shrink:0; }
-  .brand { min-width:0; }
-  .brand-top { display:flex; align-items:center; gap:8px; }
-  .brand h1 { margin:0; font-size:15px; font-weight:800; color:#f8fafc; letter-spacing:0.4px; }
-  .brand .sub-meta { margin-top:2px; font-size:11px; color:var(--muted); font-family:ui-monospace, SFMono-Regular, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .hdr-right { display:flex; align-items:center; gap:7px; flex-shrink:0; }
-  .kpi { padding:4px 9px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.03); text-align:center; min-width:68px; }
-  .kpi span { display:block; font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:0.35px; }
-  .kpi b { font-size:12.5px; font-weight:800; }
-  .kpi.ok b { color:#4ade80; } .kpi.warn b { color:#facc15; } .kpi.crit b { color:#f87171; }
-  .btn { border:1px solid rgba(0,212,184,0.45); background:rgba(0,212,184,0.12); color:#00d4b8; border-radius:8px; padding:6px 10px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
-  .btn:hover { background:rgba(0,212,184,0.22); }
-  .btn.ghost { border-color:var(--border); background:rgba(255,255,255,0.04); color:#cbd5e1; }
-  .btn.ghost:hover { background:rgba(255,255,255,0.1); }
-  .hw-row { display:grid; gap:8px; flex-shrink:0; max-height:41vh; grid-template-columns:minmax(360px,1.38fr) minmax(260px,0.92fr) minmax(280px,1fr); }
-  .card { display:flex; flex-direction:column; min-height:0; overflow:hidden; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:9px 11px; }
-  .card-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:7px; padding-right:2px; }
-  .card-head { display:flex; justify-content:space-between; align-items:center; gap:6px; flex-shrink:0; margin-bottom:6px; padding-bottom:5px; border-bottom:1px solid rgba(255,255,255,0.06); }
-  .card-head h2 { margin:0; font-size:12.5px; font-weight:700; color:#f1f5f9; }
-  .badge { display:inline-block; padding:1.5px 7px; border-radius:999px; font-size:9.8px; font-weight:800; letter-spacing:0.25px; white-space:nowrap; }
-  .badge.ok { background:rgba(34,197,94,0.16); color:#4ade80; border:1px solid rgba(34,197,94,0.35); }
-  .badge.warn { background:rgba(234,179,8,0.16); color:#facc15; border:1px solid rgba(234,179,8,0.38); }
-  .badge.crit { background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.42); }
-  .badge.info { background:rgba(56,189,248,0.16); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); }
-  .disk-item { background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.07); border-radius:9px; padding:7px 9px; display:flex; flex-direction:column; gap:6px; }
-  .disk-top { display:flex; align-items:center; gap:9px; }
-  .disk-head-info { flex:1; min-width:0; }
-  .disk-title-row { display:flex; align-items:center; gap:6px; font-size:12px; }
-  .ml-auto { margin-left:auto; }
-  .disk-model { font-size:11px; color:#cbd5e1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
-  .bad-line { font-size:10.5px; color:#93c5fd; font-family:ui-monospace, SFMono-Regular, monospace; margin-top:2px; }
-  .ring-row { display:flex; align-items:center; gap:10px; }
-  .ring-svg { flex-shrink:0; }
-  .ring-side { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
-  .bar-track { display:flex; width:100%; height:9px; border-radius:999px; overflow:hidden; background:rgba(255,255,255,0.08); }
-  .bar-track.thin { height:6px; }
-  .bar-seg, .bar-fill { height:100%; transition:width 0.2s ease; }
-  .bar-legend { display:flex; flex-wrap:wrap; gap:3px 8px; font-size:9.8px; color:#94a3b8; }
-  .bar-legend i { display:inline-block; width:7px; height:7px; border-radius:2px; margin-right:4px; vertical-align:middle; }
-  .mini-bar-wrap { display:flex; flex-direction:column; gap:2px; }
-  .mini-bar-lbl { display:flex; align-items:center; gap:5px; font-size:10.2px; }
-  .mini-bar-lbl .right { margin-left:auto; color:#cbd5e1; font-variant-numeric:tabular-nums; }
-  .kv-grid { display:grid; gap:4px 8px; font-size:10.5px; }
-  .kv-grid.cols4 { grid-template-columns:repeat(4, minmax(0, 1fr)); }
-  .kv-grid.cols2 { grid-template-columns:repeat(2, minmax(0, 1fr)); }
-  .kv-grid span { display:block; color:var(--muted); font-size:9.3px; }
-  .kv-grid b { color:#e2e8f0; font-weight:600; word-break:break-word; }
-  .cpu-name { font-size:11px; font-weight:700; color:#f1f5f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .chip-line { font-size:10px; color:#cbd5e1; background:rgba(255,255,255,0.03); padding:2px 6px; border-radius:5px; }
-  .top-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
-  .top-list li { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.2px; padding:2px 5px; border-radius:5px; background:rgba(255,255,255,0.025); }
-  .top-list li code { color:#a5f3fc; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .top-list li span { color:#e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .sub-lbl { font-size:9.5px; color:var(--muted); text-transform:uppercase; font-weight:700; letter-spacing:0.35px; margin-top:2px; }
-  .diag-row { flex:1; min-height:0; display:grid; gap:8px; grid-template-columns:minmax(420px,1.32fr) minmax(320px,0.92fr); }
-  .pill-group { display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
-  .pill-btn { border:1px solid rgba(255,255,255,0.09); background:rgba(255,255,255,0.03); color:#94a3b8; font-size:10.2px; font-weight:600; padding:2.5px 8px; border-radius:999px; cursor:pointer; }
-  .pill-btn.active { background:#00d4b8; color:#051319; border-color:#00d4b8; }
-  .issue-card { background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.07); border-left:3px solid #38bdf8; border-radius:8px; padding:7px 9px; display:flex; flex-direction:column; gap:3px; }
-  .issue-card.crit { border-left-color:#ef4444; background:rgba(239,68,68,0.045); }
-  .issue-card.warn { border-left-color:#eab308; background:rgba(234,179,8,0.04); }
-  .issue-card.info { border-left-color:#38bdf8; }
-  .issue-top { display:flex; align-items:center; gap:6px; }
-  .issue-tag { font-size:10.2px; color:#94a3b8; font-weight:600; }
-  .issue-title { font-size:12px; font-weight:700; color:#f8fafc; line-height:1.3; }
-  .issue-line { font-size:10.8px; color:#cbd5e1; line-height:1.35; }
-  .issue-line b { color:#94a3b8; font-weight:600; }
-  .issue-line.adv { color:#fde68a; }
-  .issue-line.adv b { color:#facc15; }
-  .cmd-row { display:flex; align-items:center; gap:6px; margin-top:2px; background:#0a0f19; border:1px solid rgba(255,255,255,0.08); border-radius:6px; padding:3.5px 6px; }
-  .cmd-row code { flex:1; font-size:10.2px; color:#67e8f9; font-family:ui-monospace, SFMono-Regular, monospace; word-break:break-all; }
-  .mini-copy { border:1px solid rgba(0,212,184,0.4); background:rgba(0,212,184,0.1); color:#00d4b8; border-radius:5px; padding:2px 7px; font-size:9.8px; font-weight:700; cursor:pointer; flex-shrink:0; }
-  .mini-copy:hover { background:rgba(0,212,184,0.22); }
-  .ok-banner { padding:12px; border-radius:9px; text-align:center; background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.3); color:#4ade80; font-weight:600; }
-  .tab-pane { display:none; flex:1; min-height:0; flex-direction:column; overflow-y:auto; gap:8px; padding-right:2px; }
-  .tab-pane.active { display:flex; }
-  .err-bar-row { display:flex; flex-direction:column; gap:3px; cursor:pointer; padding:3px 4px; border-radius:6px; }
-  .err-bar-row:hover { background:rgba(255,255,255,0.05); }
-  .eb-meta { display:flex; justify-content:space-between; align-items:center; font-size:11px; gap:8px; }
-  .eb-name { display:inline-flex; align-items:center; gap:6px; color:#e2e8f0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .eb-cnt { white-space:nowrap; font-variant-numeric:tabular-nums; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:2px; flex-shrink:0; }
-  .err-link { cursor:pointer; }
-  .chip-row3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
-  .mini-chip { background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:5px 8px; }
-  .mini-chip span { display:block; font-size:9.3px; color:var(--muted); }
-  .mini-chip b { display:block; font-size:11px; margin-top:1px; word-break:break-word; }
-  .sub-box { display:flex; flex-direction:column; gap:4px; }
-  .sub-title { font-size:10px; text-transform:uppercase; letter-spacing:0.4px; color:var(--muted); font-weight:700; }
-  table.compact-tbl { width:100%; border-collapse:collapse; font-size:10.8px; }
-  table.compact-tbl th { text-align:left; color:var(--muted); font-weight:600; font-size:10px; padding:4px 6px; border-bottom:1px solid rgba(255,255,255,0.09); background:rgba(0,0,0,0.2); }
-  table.compact-tbl td { padding:4px 6px; border-bottom:1px solid rgba(255,255,255,0.05); }
-  .num { text-align:right; font-variant-numeric:tabular-nums; }
-  .muted { color:var(--muted); } .xs { font-size:10px; } .right { margin-left:auto; }
-  .ok-txt { color:#4ade80; } .warn-txt { color:#facc15; } .crit-txt { color:#f87171; }
-  .pct-txt { color:#7dd3fc; font-weight:700; }
-  .log-list { display:flex; flex-direction:column; gap:3px; font-family:ui-monospace, SFMono-Regular, monospace; font-size:10.2px; }
-  .log-ln { display:flex; gap:6px; padding:3px 5px; background:rgba(255,255,255,0.025); border-radius:5px; color:#cbd5e1; word-break:break-word; }
-  .log-ln.hidden { display:none; }
-  .log-tag { font-weight:700; border:1px solid; border-radius:4px; padding:0 4px; font-size:9.2px; flex-shrink:0; }
-  .empty-msg { padding:8px; color:var(--muted); text-align:center; font-size:11px; }
-  .tab-bar { display:flex; gap:4px; margin-bottom:6px; }
-  .tab-bar .pill-btn { border-radius:6px; padding:4px 10px; }
-  .footer { text-align:center; font-size:10px; color:var(--muted); flex-shrink:0; }
-  .modal-bg { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:99; align-items:center; justify-content:center; }
-  .modal-bg.show { display:flex; }
-  .modal { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; max-width:90vw; max-height:80vh; overflow-y:auto; }
-  .modal textarea { width:60vw; height:50vh; background:#0a0f19; color:#e6edf3; border:1px solid var(--border); border-radius:8px; padding:8px; font-family:ui-monospace, monospace; font-size:11px; }
-  .toast { position:fixed; bottom:20px; right:20px; background:#00d4b8; color:#051319; padding:8px 14px; border-radius:8px; font-weight:700; font-size:12px; opacity:0; transition:opacity 0.3s; pointer-events:none; }
-  .toast.show { opacity:1; }
+  :root{
+    --bg:#0a0e14; --bg2:#0f141c; --surface:#131a24; --surface2:#182230;
+    --border:#1f2b3a; --border2:#2a3a4d;
+    --text:#e6edf3; --text2:#9aa8b8; --muted:#6b7a8c;
+    --ok:#10b981; --warn:#f59e0b; --crit:#ef4444; --info:#38bdf8;
+    --accent:#10b981; --accent2:#06b6d4;
+    --mono:'JetBrains Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100vh;overflow:hidden;font-family:'Inter',system-ui,sans-serif;
+    background:var(--bg);color:var(--text);font-size:12.5px;line-height:1.45}
+  .app{display:grid;grid-template-columns:280px 1fr;height:100vh}
+  .sidebar{background:var(--bg2);border-right:1px solid var(--border);
+    display:flex;flex-direction:column;overflow-y:auto;padding:16px 14px;gap:14px}
+  .main{display:flex;flex-direction:column;overflow:hidden;padding:14px 16px;gap:12px}
+
+  .logo{display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+  .logo-mark{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#04140c}
+  .logo-txt b{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.2px}
+  .logo-txt span{display:block;font-size:10px;color:var(--muted);font-family:var(--mono)}
+
+  .sb-section{display:flex;flex-direction:column;gap:8px}
+  .sb-title{font-size:9.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;
+    color:var(--muted);padding-left:2px}
+
+  .score-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:14px;text-align:center;position:relative;overflow:hidden}
+  .score-card::before{content:'';position:absolute;top:-40%;right:-40%;width:120%;height:120%;
+    background:radial-gradient(circle,var(--accent) 0%,transparent 70%);opacity:.12;pointer-events:none}
+  .score-num{font-size:42px;font-weight:800;letter-spacing:-1.5px;line-height:1;position:relative}
+  .score-num small{font-size:14px;color:var(--muted);font-weight:600}
+  .score-verdict{margin-top:6px;font-size:10.5px;font-weight:700;letter-spacing:.5px;
+    text-transform:uppercase;padding:3px 10px;border-radius:999px;display:inline-block;position:relative}
+  .score-verdict.ok{background:rgba(16,185,129,.15);color:var(--ok)}
+  .score-verdict.warn{background:rgba(245,158,11,.15);color:var(--warn)}
+  .score-verdict.crit{background:rgba(239,68,68,.15);color:var(--crit)}
+
+  .status-list{display:flex;flex-direction:column;gap:6px}
+  .status-row{display:flex;align-items:center;justify-content:space-between;
+    padding:8px 10px;background:var(--surface);border:1px solid var(--border);
+    border-radius:9px;font-size:11.5px}
+  .status-row .lbl{display:flex;align-items:center;gap:8px;color:var(--text2)}
+  .status-row .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+  .status-row .val{font-weight:700;font-size:10.5px;letter-spacing:.3px}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+  .dot.crit{background:var(--crit);box-shadow:0 0 8px var(--crit)}
+  .val.ok{color:var(--ok)} .val.warn{color:var(--warn)} .val.crit{color:var(--crit)}
+
+  .meta-list{display:flex;flex-direction:column;gap:4px;font-size:10.5px;font-family:var(--mono);
+    color:var(--text2);padding:10px;background:var(--surface);border-radius:9px;border:1px solid var(--border)}
+  .meta-list div{display:flex;justify-content:space-between;gap:6px}
+  .meta-list span{color:var(--muted)}
+
+  .sb-actions{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+  .act-btn{display:flex;align-items:center;justify-content:center;gap:6px;
+    padding:9px;border-radius:9px;border:1px solid var(--border);background:var(--surface);
+    color:var(--text);font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit}
+  .act-btn:hover{background:var(--surface2);border-color:var(--border2)}
+  .act-btn.primary{background:var(--accent);color:#04140c;border-color:var(--accent)}
+  .act-btn.primary:hover{background:#0ea570}
+
+  .top-bar{display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
+  .top-bar h2{font-size:15px;font-weight:700;letter-spacing:-.2px}
+  .top-bar .host-pill{display:flex;align-items:center;gap:6px;padding:5px 11px;
+    background:var(--surface);border:1px solid var(--border);border-radius:999px;
+    font-family:var(--mono);font-size:10.5px;color:var(--text2)}
+  .top-bar .host-pill .live{width:6px;height:6px;border-radius:50%;background:var(--ok);
+    animation:pulse 2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+  .bento{display:grid;gap:10px;flex:1;min-height:0;
+    grid-template-columns:1.3fr 1fr 1fr;
+    grid-template-rows:auto 1fr;
+    grid-template-areas:
+      "disk ram cpu"
+      "issues issues charts";}
+  .area-disk{grid-area:disk} .area-ram{grid-area:ram} .area-cpu{grid-area:cpu}
+  .area-issues{grid-area:issues} .area-charts{grid-area:charts}
+
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:11px 14px;border-bottom:1px solid var(--border);flex-shrink:0}
+  .panel-head h3{font-size:12px;font-weight:700;letter-spacing:.2px;
+    display:flex;align-items:center;gap:8px}
+  .panel-head .ico{width:20px;height:20px;border-radius:6px;display:flex;
+    align-items:center;justify-content:center;font-size:11px;background:var(--surface2)}
+  .panel-body{flex:1;min-height:0;overflow-y:auto;padding:12px 14px}
+
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
+  ::-webkit-scrollbar-thumb:hover{background:#3a4a5d}
+
+  .metric-big{display:flex;align-items:baseline;gap:6px;margin-bottom:10px}
+  .metric-big .num{font-size:32px;font-weight:800;letter-spacing:-1.2px;line-height:1;font-family:var(--mono)}
+  .metric-big .unit{font-size:12px;color:var(--muted);font-weight:600}
+  .metric-big .sub{margin-left:auto;font-size:10.5px;color:var(--text2);font-family:var(--mono)}
+
+  .bar{height:6px;border-radius:999px;background:var(--surface2);overflow:hidden;display:flex}
+  .bar-seg{height:100%;transition:width .3s}
+  .bar-lg{height:10px}
+  .bar-legend{display:flex;flex-wrap:wrap;gap:3px 10px;margin-top:7px;font-size:10px;color:var(--text2)}
+  .bar-legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:middle}
+
+  .kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  .kv>div{padding:8px 10px;background:var(--bg2);border-radius:8px;border:1px solid var(--border)}
+  .kv span{display:block;font-size:9.5px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:.4px;font-weight:600;margin-bottom:2px}
+  .kv b{display:block;font-size:11px;font-weight:600;color:var(--text);font-family:var(--mono);
+    word-break:break-word}
+
+  .disk-block{background:var(--bg2);border:1px solid var(--border);border-radius:11px;
+    padding:12px;margin-bottom:10px}
+  .disk-block:last-child{margin-bottom:0}
+  .disk-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .disk-top .name{font-family:var(--mono);font-size:12.5px;font-weight:700}
+  .disk-top .size{font-size:10.5px;color:var(--muted);font-family:var(--mono)}
+  .disk-top .st{margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.4px;
+    padding:3px 9px;border-radius:6px}
+  .st.ok{background:rgba(16,185,129,.15);color:var(--ok)}
+  .st.warn{background:rgba(245,158,11,.15);color:var(--warn)}
+  .st.crit{background:rgba(239,68,68,.15);color:var(--crit)}
+  .disk-model{font-size:11px;color:var(--text2);margin-bottom:8px}
+  .disk-bad{font-size:10.5px;font-family:var(--mono);padding:6px 9px;background:var(--surface);
+    border-radius:6px;color:var(--info);margin-bottom:8px;border-left:2px solid var(--info)}
+  .disk-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+  .disk-grid>div{padding:6px 8px;background:var(--surface);border-radius:6px}
+  .disk-grid span{display:block;font-size:9px;color:var(--muted);
+    text-transform:uppercase;letter-spacing:.3px;font-weight:600}
+  .disk-grid b{display:block;font-size:10.5px;font-family:var(--mono);margin-top:1px;
+    word-break:break-word}
+  .part-row{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+  .part-lbl{display:flex;justify-content:space-between;font-size:10px;font-family:var(--mono)}
+  .part-lbl code{color:var(--accent)}
+  .part-lbl .r{color:var(--text2)}
+
+  .issue{padding:11px 12px;border-radius:10px;background:var(--bg2);
+    border:1px solid var(--border);border-left:3px solid var(--info);
+    margin-bottom:8px;display:flex;flex-direction:column;gap:6px}
+  .issue:last-child{margin-bottom:0}
+  .issue.crit{border-left-color:var(--crit);background:rgba(239,68,68,.04)}
+  .issue.warn{border-left-color:var(--warn);background:rgba(245,158,11,.04)}
+  .issue.info{border-left-color:var(--info)}
+  .issue-head{display:flex;align-items:center;gap:8px}
+  .issue-sev{font-size:9px;font-weight:800;letter-spacing:.5px;padding:2px 7px;
+    border-radius:5px;text-transform:uppercase}
+  .issue-sev.crit{background:var(--crit);color:#fff}
+  .issue-sev.warn{background:var(--warn);color:#1a1200}
+  .issue-sev.info{background:var(--info);color:#001a26}
+  .issue-tag{font-size:10px;color:var(--muted);font-weight:600}
+  .issue-title{font-size:12.5px;font-weight:700;letter-spacing:-.1px}
+  .issue-row{font-size:11px;color:var(--text2);display:flex;gap:6px}
+  .issue-row .lbl{color:var(--muted);font-weight:600;flex-shrink:0;min-width:62px}
+  .issue-row.act{color:#fde68a}
+  .issue-row.act .lbl{color:var(--warn)}
+  .cmd{display:flex;align-items:center;gap:6px;padding:6px 9px;background:var(--bg);
+    border:1px solid var(--border);border-radius:7px;margin-top:2px}
+  .cmd code{flex:1;font-family:var(--mono);font-size:10.5px;color:var(--accent2);
+    word-break:break-all}
+  .cmd button{padding:3px 8px;border-radius:5px;border:1px solid var(--accent);
+    background:rgba(16,185,129,.1);color:var(--accent);font-size:10px;font-weight:700;
+    cursor:pointer;font-family:inherit;flex-shrink:0}
+  .cmd button:hover{background:rgba(16,185,129,.25)}
+  .empty{padding:20px;text-align:center;color:var(--muted);font-size:11.5px}
+  .empty.ok{color:var(--ok)}
+
+  .chart-stack{height:12px;border-radius:999px;overflow:hidden;display:flex;
+    background:var(--surface2);margin-bottom:12px}
+  .chart-row{display:flex;flex-direction:column;gap:4px;margin-bottom:9px;
+    padding:5px 7px;border-radius:7px;cursor:pointer;transition:background .12s}
+  .chart-row:hover{background:var(--surface2)}
+  .chart-meta{display:flex;justify-content:space-between;align-items:center;font-size:11px}
+  .chart-name{display:flex;align-items:center;gap:7px;font-weight:600}
+  .chart-name .sw{width:9px;height:9px;border-radius:2px}
+  .chart-cnt{font-family:var(--mono);font-size:10.5px;color:var(--text2)}
+  .chart-cnt b{color:var(--text);font-weight:700}
+
+  .tabs{display:flex;gap:4px;padding:10px 14px 0;flex-shrink:0}
+  .tab{padding:6px 11px;border-radius:7px 7px 0 0;border:1px solid transparent;
+    border-bottom:none;background:transparent;color:var(--muted);font-size:11px;
+    font-weight:600;cursor:pointer;font-family:inherit;transition:all .12s}
+  .tab:hover{color:var(--text)}
+  .tab.active{background:var(--bg2);color:var(--text);border-color:var(--border);
+    border-bottom-color:var(--bg2);margin-bottom:-1px}
+  .tab-pane{display:none;padding:12px 14px;flex:1;min-height:0;overflow-y:auto}
+  .tab-pane.active{display:block}
+
+  .log-filters{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}
+  .pill{padding:4px 10px;border-radius:999px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);font-size:10px;font-weight:600;
+    cursor:pointer;font-family:inherit;transition:all .12s}
+  .pill:hover{border-color:var(--border2);color:var(--text)}
+  .pill.active{background:var(--accent);color:#04140c;border-color:var(--accent)}
+  .log-item{display:flex;gap:7px;padding:5px 7px;background:var(--bg2);
+    border-radius:6px;margin-bottom:3px;font-family:var(--mono);font-size:10px;
+    color:var(--text2);word-break:break-word}
+  .log-item.hidden{display:none}
+  .log-src{font-weight:700;padding:1px 5px;border-radius:4px;font-size:9px;
+    flex-shrink:0;border:1px solid}
+
+  table.tbl{width:100%;border-collapse:collapse;font-size:11px}
+  .tbl th{text-align:left;padding:6px 8px;font-size:9.5px;color:var(--muted);
+    text-transform:uppercase;letter-spacing:.4px;font-weight:700;
+    border-bottom:1px solid var(--border);background:var(--bg2);position:sticky;top:0}
+  .tbl td{padding:6px 8px;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:10.5px}
+  .tbl td.num{text-align:right}
+  .tbl tr:hover td{background:var(--surface2)}
+  .tbl .mini-bar{height:5px;border-radius:999px;background:var(--surface2);overflow:hidden}
+  .tbl .mini-bar div{height:100%}
+
+  .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+  .chip{padding:7px 9px;background:var(--bg2);border:1px solid var(--border);border-radius:8px}
+  .chip span{display:block;font-size:9px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:.4px;font-weight:600}
+  .chip b{display:block;font-size:10.5px;margin-top:2px;font-family:var(--mono);word-break:break-word}
+
+  .mini-list{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+  .mini-list li{list-style:none;display:flex;justify-content:space-between;gap:6px;
+    padding:4px 7px;background:var(--bg2);border-radius:6px;font-size:10.5px}
+  .mini-list code{font-family:var(--mono);color:var(--accent2);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mini-list span{color:var(--text2);font-family:var(--mono);flex-shrink:0}
+
+  .modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);
+    z-index:100;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+  .modal-bg.show{display:flex}
+  .modal{background:var(--surface);border:1px solid var(--border2);border-radius:14px;
+    padding:16px;max-width:90vw;max-height:85vh;display:flex;flex-direction:column;gap:10px}
+  .modal textarea{width:70vw;height:60vh;background:var(--bg);color:var(--text);
+    border:1px solid var(--border);border-radius:9px;padding:10px;
+    font-family:var(--mono);font-size:11px;resize:none}
+  .toast{position:fixed;bottom:20px;right:20px;padding:10px 16px;border-radius:9px;
+    background:var(--accent);color:#04140c;font-weight:700;font-size:11.5px;
+    opacity:0;transform:translateY(10px);transition:all .25s;pointer-events:none;z-index:200}
+  .toast.show{opacity:1;transform:translateY(0)}
+
+  .ok-txt{color:var(--ok)} .warn-txt{color:var(--warn)} .crit-txt{color:var(--crit)}
+  .muted{color:var(--muted)}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="header">
-    <div class="brand">
-      <div class="brand-top">
-        <h1>⚙️ SysDiag 2D</h1>
-        <span class="badge __OVERALL_CLS__">__OVERALL_VERDICT__</span>
+<div class="app">
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-mark">⚡</div>
+      <div class="logo-txt">
+        <b>SysDiag</b>
+        <span>v2D · system health</span>
       </div>
-      <div class="sub-meta">__HOST__ · __OS__ · Kernel __KERNEL__ (__ARCH__) · Uptime __UPTIME__ · __NOW__</div>
     </div>
-    <div class="hdr-right">
-      <div class="kpi __OVERALL_CLS__"><span>Điểm</span><b>__SCORE__/100</b></div>
-      <div class="kpi __DISK_CLS__"><span>Ổ cứng</span><b>__DISK_LABEL__</b></div>
-      <div class="kpi __RAM_CLS__"><span>RAM</span><b>__RAM_VERDICT__</b></div>
-      <div class="kpi __CPU_CLS__"><span>CPU</span><b>__CPU_VERDICT__</b></div>
-      <button class="btn" onclick="copyReport()">📋 Copy</button>
-      <button class="btn ghost" onclick="showReport()">📄 Text</button>
-    </div>
-  </div>
 
-  <div class="hw-row">
-    <div class="card">
-      <div class="card-head"><h2>💾 Ổ cứng & S.M.A.R.T</h2><span class="badge __DISK_CLS__">__DISK_LABEL__</span></div>
-      <div class="card-scroll">__DISK_BODY__</div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>🧠 RAM & Swap</h2><span class="badge __RAM_CLS__">__RAM_VERDICT__</span></div>
-      <div class="card-scroll">
-        <div class="ring-row">__RAM_RING__<div class="ring-side">__RAM_BAR__</div></div>
-        __RAM_GRID__
-        <div class="sub-lbl">Thanh RAM</div>__RAM_STICKS__
-        <div class="sub-lbl">Top RAM</div><ul class="top-list">__TOP_RAM__</ul>
+    <div class="sb-section">
+      <div class="score-card">
+        <div class="score-num" style="color:__OVERALL_COLOR__">__SCORE__<small>/100</small></div>
+        <div class="score-verdict __OVERALL_CLS__">__OVERALL_VERDICT__</div>
       </div>
     </div>
-    <div class="card">
-      <div class="card-head"><h2>🔥 CPU & Nhiệt độ</h2><span class="badge __CPU_CLS__">__CPU_VERDICT__</span></div>
-      <div class="card-scroll">
-        <div class="ring-row">__CPU_RING__<div class="ring-side">__CPU_BAR__</div></div>
-        __CPU_GRID__
-        <div class="sub-lbl">Top CPU</div><ul class="top-list">__TOP_CPU__</ul>
-      </div>
-    </div>
-  </div>
 
-  <div class="diag-row">
-    <div class="card">
-      <div class="card-head"><h2>🚨 Chẩn đoán lỗi (__ISSUE_COUNT__ mục)</h2></div>
-      <div class="card-scroll">__ISSUE_CARDS__</div>
-    </div>
-    <div class="card">
-      <div class="tab-bar">
-        <button class="pill-btn active" data-tab="errs">Biểu đồ lỗi</button>
-        <button class="pill-btn" data-tab="logs">Log mẫu</button>
-        <button class="pill-btn" data-tab="sensors">Sensors</button>
-        <button class="pill-btn" data-tab="parts">Phân vùng</button>
-      </div>
-      <div class="tab-pane active" data-pane="errs">
-        <div class="bar-track" style="height:14px">__ERR_STACK_BAR__</div>
-        __ERR_ROWS__
-        <div class="chip-row3">__BOOT_CHIPS__</div>
-        __CRASH_SECTION__
-      </div>
-      <div class="tab-pane" data-pane="logs">
-        <div class="pill-group" id="logFilters">__LOG_FILTERS__</div>
-        <div class="log-list" id="logList">__LOG_LINES__</div>
-      </div>
-      <div class="tab-pane" data-pane="sensors">
-        <table class="compact-tbl"><thead><tr><th>Cảm biến</th><th>Mức</th><th class="num">°C</th></tr></thead><tbody>__SENSOR_ROWS__</tbody></table>
-      </div>
-      <div class="tab-pane" data-pane="parts">
-        <table class="compact-tbl"><thead><tr><th>Mount / FS</th><th class="num">Dung lượng</th><th class="num">%</th></tr></thead><tbody>__PART_ROWS__</tbody></table>
-        <div class="sub-title">Swap</div>
-        <table class="compact-tbl"><thead><tr><th>Thiết bị</th><th>Loại</th><th class="num">Đã dùng</th></tr></thead><tbody>__SWAP_ROWS__</tbody></table>
+    <div class="sb-section">
+      <div class="sb-title">Tình trạng</div>
+      <div class="status-list">
+        <div class="status-row">
+          <span class="lbl"><i class="dot __DISK_CLS__"></i>Ổ cứng</span>
+          <span class="val __DISK_CLS__">__DISK_LABEL__</span>
+        </div>
+        <div class="status-row">
+          <span class="lbl"><i class="dot __RAM_CLS__"></i>RAM</span>
+          <span class="val __RAM_CLS__">__RAM_VERDICT__</span>
+        </div>
+        <div class="status-row">
+          <span class="lbl"><i class="dot __CPU_CLS__"></i>CPU</span>
+          <span class="val __CPU_CLS__">__CPU_VERDICT__</span>
+        </div>
       </div>
     </div>
-  </div>
 
-  <div class="footer">SysDiag 2D · Báo cáo tạo lúc __NOW__ · Lưu tại __REPORT_FILE__</div>
+    <div class="sb-section">
+      <div class="sb-title">Hệ thống</div>
+      <div class="meta-list">
+        <div><span>Host</span><b>__HOST__</b></div>
+        <div><span>Kernel</span><b>__KERNEL__</b></div>
+        <div><span>Arch</span><b>__ARCH__</b></div>
+        <div><span>Uptime</span><b>__UPTIME__</b></div>
+        <div><span>Scan</span><b>__NOW__</b></div>
+      </div>
+    </div>
+
+    <div class="sb-actions">
+      <button class="act-btn primary" onclick="copyReport()">📋 Chép báo cáo</button>
+      <button class="act-btn" onclick="showReport()">📄 Xem text</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top-bar">
+      <h2>Bảng điều khiển hệ thống</h2>
+      <div class="host-pill"><span class="live"></span>__OS__ · __HOST__</div>
+    </div>
+
+    <div class="bento">
+      <div class="panel area-disk">
+        <div class="panel-head">
+          <h3><span class="ico">💾</span>Ổ cứng & S.M.A.R.T</h3>
+          <span class="st __DISK_CLS__">__DISK_LABEL__</span>
+        </div>
+        <div class="panel-body">__DISK_BODY__</div>
+      </div>
+
+      <div class="panel area-ram">
+        <div class="panel-head">
+          <h3><span class="ico">🧠</span>RAM & Swap</h3>
+          <span class="st __RAM_CLS__">__RAM_VERDICT__</span>
+        </div>
+        <div class="panel-body">
+          <div class="metric-big">
+            <span class="num" style="color:__RAM_COLOR__">__RAM_PCT__%</span>
+            <span class="unit">đã dùng</span>
+            <span class="sub">__RAM_USED__ / __RAM_TOTAL__</span>
+          </div>
+          __RAM_BAR__
+          __RAM_GRID__
+          <div class="sb-title" style="margin-top:12px">Thanh RAM</div>
+          __RAM_STICKS__
+          <div class="sb-title" style="margin-top:10px">Top RAM</div>
+          <ul class="mini-list">__TOP_RAM__</ul>
+        </div>
+      </div>
+
+      <div class="panel area-cpu">
+        <div class="panel-head">
+          <h3><span class="ico">🔥</span>CPU & Nhiệt độ</h3>
+          <span class="st __CPU_CLS__">__CPU_VERDICT__</span>
+        </div>
+        <div class="panel-body">
+          <div class="metric-big">
+            <span class="num" style="color:__CPU_COLOR__">__CPU_USAGE__%</span>
+            <span class="unit">tải CPU</span>
+            <span class="sub">__CPU_TEMP__</span>
+          </div>
+          __CPU_BAR__
+          __CPU_GRID__
+          <div class="sb-title" style="margin-top:10px">Top CPU</div>
+          <ul class="mini-list">__TOP_CPU__</ul>
+        </div>
+      </div>
+
+      <div class="panel area-issues">
+        <div class="panel-head">
+          <h3><span class="ico">🚨</span>Chẩn đoán (__ISSUE_COUNT__ mục)</h3>
+        </div>
+        <div class="panel-body">__ISSUE_CARDS__</div>
+      </div>
+
+      <div class="panel area-charts">
+        <div class="tabs">
+          <button class="tab active" data-tab="errs">Lỗi</button>
+          <button class="tab" data-tab="logs">Log</button>
+          <button class="tab" data-tab="sensors">Sensors</button>
+          <button class="tab" data-tab="parts">Phân vùng</button>
+        </div>
+        <div class="tab-pane active" data-pane="errs">
+          <div class="chart-stack">__ERR_STACK_BAR__</div>
+          __ERR_ROWS__
+          <div class="chips">__BOOT_CHIPS__</div>
+          __CRASH_SECTION__
+        </div>
+        <div class="tab-pane" data-pane="logs">
+          <div class="log-filters" id="logFilters">__LOG_FILTERS__</div>
+          <div id="logList">__LOG_LINES__</div>
+        </div>
+        <div class="tab-pane" data-pane="sensors">
+          <table class="tbl">
+            <thead><tr><th>Cảm biến</th><th>Mức</th><th class="num">°C</th></tr></thead>
+            <tbody>__SENSOR_ROWS__</tbody>
+          </table>
+        </div>
+        <div class="tab-pane" data-pane="parts">
+          <table class="tbl">
+            <thead><tr><th>Mount</th><th class="num">Dung lượng</th><th class="num">%</th></tr></thead>
+            <tbody>__PART_ROWS__</tbody>
+          </table>
+          <table class="tbl" style="margin-top:12px">
+            <thead><tr><th>Swap</th><th>Loại</th><th class="num">Đã dùng</th></tr></thead>
+            <tbody>__SWAP_ROWS__</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
 </div>
 
 <div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeReport()">
   <div class="modal">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
       <b style="font-size:13px">📄 Báo cáo dạng text</b>
-      <button class="btn ghost" onclick="closeReport()">Đóng</button>
+      <button class="act-btn" style="padding:5px 12px" onclick="closeReport()">Đóng</button>
     </div>
     <textarea id="reportText" readonly></textarea>
-    <div style="text-align:right;margin-top:8px">
-      <button class="btn" onclick="copyTextarea()">📋 Chép toàn bộ</button>
+    <div style="text-align:right">
+      <button class="act-btn primary" onclick="copyTextarea()">📋 Chép toàn bộ</button>
     </div>
   </div>
 </div>
@@ -1478,63 +1649,35 @@ html_template = r"""<!DOCTYPE html>
 
 <script>
 const REPORT_TEXT = __COPY_JSON__;
-function showToast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg || 'Đã chép!';
-  t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 1600);
-}
-function copyReport() {
-  navigator.clipboard.writeText(REPORT_TEXT).then(() => showToast('Đã chép báo cáo!'));
-}
-function showReport() {
-  document.getElementById('reportText').value = REPORT_TEXT;
-  document.getElementById('modalBg').classList.add('show');
-}
-function closeReport() { document.getElementById('modalBg').classList.remove('show'); }
-function copyTextarea() {
-  const ta = document.getElementById('reportText');
-  ta.select(); document.execCommand('copy'); showToast('Đã chép!');
-}
-document.querySelectorAll('.mini-copy').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const cmd = btn.getAttribute('data-cmd');
-    navigator.clipboard.writeText(cmd).then(() => showToast('Đã chép lệnh!'));
+function toast(m){const t=document.getElementById('toast');t.textContent=m||'Đã chép!';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600)}
+function copyReport(){navigator.clipboard.writeText(REPORT_TEXT).then(()=>toast('Đã chép báo cáo!'))}
+function showReport(){document.getElementById('reportText').value=REPORT_TEXT;document.getElementById('modalBg').classList.add('show')}
+function closeReport(){document.getElementById('modalBg').classList.remove('show')}
+function copyTextarea(){const ta=document.getElementById('reportText');ta.select();document.execCommand('copy');toast()}
+document.querySelectorAll('.cmd button').forEach(b=>b.addEventListener('click',()=>{
+  navigator.clipboard.writeText(b.getAttribute('data-cmd')).then(()=>toast('Đã chép lệnh!'))
+}));
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  const k=t.getAttribute('data-tab');
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.getAttribute('data-pane')===k));
+}));
+const lf=document.getElementById('logFilters');
+if(lf)lf.querySelectorAll('.pill').forEach(b=>b.addEventListener('click',()=>{
+  const k=b.getAttribute('data-logcat');
+  lf.querySelectorAll('.pill').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+  document.querySelectorAll('#logList .log-item').forEach(ln=>{
+    ln.classList.toggle('hidden', k!=='all' && ln.getAttribute('data-logcat')!==k);
   });
-});
-document.querySelectorAll('.tab-bar .pill-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const tab = btn.getAttribute('data-tab');
-    document.querySelectorAll('.tab-bar .pill-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    document.querySelectorAll('.tab-pane').forEach(p => {
-      p.classList.toggle('active', p.getAttribute('data-pane') === tab);
-    });
-  });
-});
-const logFilters = document.getElementById('logFilters');
-if (logFilters) {
-  logFilters.querySelectorAll('.pill-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const cat = btn.getAttribute('data-logcat');
-      logFilters.querySelectorAll('.pill-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      document.querySelectorAll('#logList .log-ln').forEach(ln => {
-        if (cat === 'all') ln.classList.remove('hidden');
-        else ln.classList.toggle('hidden', ln.getAttribute('data-logcat') !== cat);
-      });
-    });
-  });
-}
-document.querySelectorAll('.err-link').forEach(el => {
-  el.addEventListener('click', () => {
-    const cat = el.getAttribute('data-filter-cat');
-    const tabBtn = document.querySelector('.tab-bar .pill-btn[data-tab="logs"]');
-    if (tabBtn) tabBtn.click();
-    const filterBtn = document.querySelector(`#logFilters .pill-btn[data-logcat="${CSS.escape(cat)}"]`);
-    if (filterBtn) filterBtn.click();
-  });
-});
+}));
+document.querySelectorAll('.chart-row').forEach(el=>el.addEventListener('click',()=>{
+  const cat=el.getAttribute('data-filter-cat');
+  document.querySelector('.tab[data-tab="logs"]')?.click();
+  const btn=document.querySelector(`#logFilters .pill[data-logcat="${CSS.escape(cat)}"]`);
+  if(btn)btn.click();
+}));
 </script>
 </body>
 </html>"""
@@ -1567,15 +1710,21 @@ for it in issues:
 copy_text = "\n".join(copy_lines)
 
 repl = {
-    "__HOST__": html.escape(hostname), "__OS__": html.escape(os_name), "__KERNEL__": html.escape(kernel),
-    "__ARCH__": html.escape(arch), "__UPTIME__": html.escape(uptime_str), "__NOW__": html.escape(now_str),
+    "__HOST__": html.escape(hostname), "__OS__": html.escape(os_name),
+    "__KERNEL__": html.escape(kernel), "__ARCH__": html.escape(arch),
+    "__UPTIME__": html.escape(uptime_str), "__NOW__": html.escape(now_str),
     "__OVERALL_CLS__": badge_cls(overall_status), "__OVERALL_VERDICT__": html.escape(overall_verdict),
-    "__SCORE__": str(score), "__DISK_CLS__": badge_cls(disk_overall_status), "__DISK_LABEL__": html.escape(disk_overall_label),
+    "__OVERALL_COLOR__": overall_col, "__SCORE__": str(score),
+    "__DISK_CLS__": badge_cls(disk_overall_status), "__DISK_LABEL__": html.escape(disk_overall_label),
     "__RAM_CLS__": badge_cls(ram_status), "__RAM_VERDICT__": html.escape(ram_verdict),
+    "__RAM_COLOR__": ram_col, "__RAM_PCT__": f"{ram_pct:.0f}",
+    "__RAM_USED__": f"{ram_used_mb:,} MB", "__RAM_TOTAL__": f"{ram_total_mb:,} MB",
     "__CPU_CLS__": badge_cls(cpu_status), "__CPU_VERDICT__": html.escape(cpu_verdict),
-    "__DISK_BODY__": disk_card_body, "__RAM_RING__": ram_ring, "__RAM_BAR__": ram_bar,
-    "__RAM_GRID__": ram_grid, "__RAM_STICKS__": ram_sticks_html, "__TOP_RAM__": top_ram_html,
-    "__CPU_RING__": cpu_ring, "__CPU_BAR__": cpu_bar, "__CPU_GRID__": cpu_grid, "__TOP_CPU__": top_cpu_html,
+    "__CPU_COLOR__": cpu_col, "__CPU_USAGE__": f"{cpu_usage:.0f}",
+    "__CPU_TEMP__": html.escape(cpu_temp_disp),
+    "__DISK_BODY__": disk_card_body, "__RAM_BAR__": ram_bar, "__RAM_GRID__": ram_grid,
+    "__RAM_STICKS__": ram_sticks_html, "__TOP_RAM__": top_ram_html,
+    "__CPU_BAR__": cpu_bar, "__CPU_GRID__": cpu_grid, "__TOP_CPU__": top_cpu_html,
     "__ISSUE_COUNT__": str(len(issues)), "__ISSUE_CARDS__": "".join(issue_cards),
     "__ERR_STACK_BAR__": err_stack_bar, "__ERR_ROWS__": err_rows_html,
     "__BOOT_CHIPS__": boot_chips, "__CRASH_SECTION__": crash_section,
