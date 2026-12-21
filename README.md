@@ -7,6 +7,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/ma
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/trace-printer.sh | sudo bash
 ````
 
+### Sửa lỗi máy in thông báo lỗi trước rồi mới in 
+````bash
+curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/fix-flag-in.sh | sudo bash
+### Truy vết máy in lỗi spam qua mạng
+````
+
 ## Lệnh cài Font-VNI
 ````bash
 curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/install-vni.sh | sudo bash
