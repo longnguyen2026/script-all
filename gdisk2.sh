@@ -18,8 +18,11 @@ if [ "$EUID" -ne 0 ]; then
     sudo -v
 fi
 
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "$0")"
 WORK_DIR=$(mktemp -d)
 REPORT_FILE="/tmp/sysdiag-report-${REAL_USER}.html"
+REPORT_JSON="/tmp/sysdiag-report-${REAL_USER}.json"
+REPORT_TXT="/tmp/sysdiag-report-${REAL_USER}.txt"
 cleanup() { [ -d "$WORK_DIR" ] && rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
 
@@ -162,11 +165,12 @@ LC_ALL=C $SUDO journalctl -b 0 --no-pager -o short-iso -n 15000 > "$WORK_DIR/cur
 LC_ALL=C $SUDO journalctl -k -b 0 --no-pager -o short-iso -p 0..4 -n 2000 > "$WORK_DIR/curr_kern.log" 2>/dev/null || true
 LC_ALL=C $SUDO journalctl -b 0 --no-pager -o short-iso -p 0..3 -n 4000 > "$WORK_DIR/curr_err.log" 2>/dev/null || true
 
-WORK_DIR="$WORK_DIR" REPORT_FILE="$REPORT_FILE" python3 - <<'PYEOF'
+SCRIPT_PATH="$SCRIPT_PATH" WORK_DIR="$WORK_DIR" REPORT_FILE="$REPORT_FILE" python3 - <<'PYEOF'
 import collections, datetime, html, json, math, os, pathlib, re
 
 wd = pathlib.Path(os.environ["WORK_DIR"])
 report_file = os.environ["REPORT_FILE"]
+script_path = os.environ.get("SCRIPT_PATH", "sysdiag.sh")
 
 def read_txt(path, default=""):
     try: return pathlib.Path(path).read_text(encoding="utf-8", errors="replace").strip()
@@ -548,6 +552,15 @@ META = {
 UNIT_COLORS = ["#38bdf8", "#818cf8", "#2dd4bf", "#a855f7", "#eab308", "#94a3b8"]
 SYSLOG_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T\S+|[A-Za-z]{3}\s+\d+\s+\d{2}:\d{2}:\d{2})\s+\S+\s+([^:\[\n]+?)(?:\[\d+\])?:\s*(.*)$")
 TS_START_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T|[A-Za-z]{3}\s+\d+\s+\d{2}:)")
+IGNORE_RE = re.compile(
+    r"objective_sanderson|pam_systemd|Failed to open /dev/null|"
+    r"audit\[|audispd|dbus-daemon\[|systemd-resolved.*(?:cache|DNSSEC)|"
+    r"gnome-shell.*(?:JS ERROR|Extension)|gsd-|tracker-miner|"
+    r"colord\[|upowerd\[|packagekit|fwupd.*(?:LVFS|refresh)|"
+    r"NetworkManager.*(?:dhcp|link)|wpa_supplicant.*(?:CTRL-EVENT)|"
+    r"gvfsd|xdg-desktop-portal|pipewire|wireplumber|pulseaudio",
+    re.I,
+)
 
 counts_prev, counts_curr = collections.Counter(), collections.Counter()
 other_prev, other_curr = collections.Counter(), collections.Counter()
@@ -568,6 +581,7 @@ def scan_lines(lines, src_tag, counter, other_counter, is_err_feed=False):
     for raw_ln in lines:
         ln = raw_ln.strip()
         if not ln or ln.startswith("-- ") or "dev sr0" in ln: continue
+        if IGNORE_RE.search(ln): continue
         dedup_key = (src_tag, ln[:160])
         already_counted = dedup_key in counted_keys
         matched_cat = None
@@ -586,7 +600,6 @@ def scan_lines(lines, src_tag, counter, other_counter, is_err_feed=False):
                         if ms: crash_procs[ms.group(1)] += 1
             push_sample(src_tag, matched_cat, ln)
         elif is_err_feed and not already_counted:
-            if "pam_systemd" in ln or "Failed to open /dev/null" in ln: continue
             counted_keys.add(dedup_key)
             mu = SYSLOG_RE.match(ln)
             if mu:
@@ -1228,7 +1241,7 @@ swap_rows_all = [
     f'<td class="num">{fmt_bytes(sw["used_b"])} / {fmt_bytes(sw["size_b"])}</td></tr>'
     for sw in swap_devs]
 
-# ===== HTML TEMPLATE (THEME MỚI) =====
+# ===== HTML TEMPLATE =====
 html_template = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -1529,6 +1542,7 @@ html_template = r"""<!DOCTYPE html>
     </div>
 
     <div class="sb-actions">
+      <button class="act-btn" onclick="rescan()">🔄 Quét lại</button>
       <button class="act-btn primary" onclick="copyReport()">📋 Chép báo cáo</button>
       <button class="act-btn" onclick="showReport()">📄 Xem text</button>
     </div>
@@ -1649,11 +1663,16 @@ html_template = r"""<!DOCTYPE html>
 
 <script>
 const REPORT_TEXT = __COPY_JSON__;
+const SCRIPT_PATH = __SCRIPT_JSON__;
 function toast(m){const t=document.getElementById('toast');t.textContent=m||'Đã chép!';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1600)}
 function copyReport(){navigator.clipboard.writeText(REPORT_TEXT).then(()=>toast('Đã chép báo cáo!'))}
 function showReport(){document.getElementById('reportText').value=REPORT_TEXT;document.getElementById('modalBg').classList.add('show')}
 function closeReport(){document.getElementById('modalBg').classList.remove('show')}
 function copyTextarea(){const ta=document.getElementById('reportText');ta.select();document.execCommand('copy');toast()}
+function rescan(){
+  const cmd = "bash " + SCRIPT_PATH;
+  navigator.clipboard.writeText(cmd).then(()=>toast('Đã chép lệnh quét lại! Dán vào terminal để chạy.'));
+}
 document.querySelectorAll('.cmd button').forEach(b=>b.addEventListener('click',()=>{
   navigator.clipboard.writeText(b.getAttribute('data-cmd')).then(()=>toast('Đã chép lệnh!'))
 }));
@@ -1732,7 +1751,7 @@ repl = {
     "__SENSOR_ROWS__": "".join(sensor_rows) or '<tr><td colspan="3" class="muted">N/A</td></tr>',
     "__PART_ROWS__": "".join(part_rows_all) or '<tr><td colspan="3" class="muted">N/A</td></tr>',
     "__SWAP_ROWS__": "".join(swap_rows_all) or '<tr><td colspan="3" class="muted">Chưa có swap</td></tr>',
-    "__COPY_JSON__": json.dumps(copy_text), "__REPORT_FILE__": html.escape(report_file),
+    "__COPY_JSON__": json.dumps(copy_text), "__SCRIPT_JSON__": json.dumps(script_path),
 }
 out_html = html_template
 for k, v in repl.items():
@@ -1740,6 +1759,53 @@ for k, v in repl.items():
 
 with open(report_file, "w", encoding="utf-8") as f:
     f.write(out_html)
+
+# ===== Xuất JSON =====
+json_report = {
+    "generated_at": now_str,
+    "hostname": hostname, "os": os_name, "kernel": kernel, "arch": arch,
+    "uptime": uptime_str, "score": score, "verdict": overall_verdict,
+    "disk_status": disk_overall_label, "ram_verdict": ram_verdict, "cpu_verdict": cpu_verdict,
+    "disks": [{
+        "dev": d["dev"], "model": d["model"], "size": d["size"], "kind": d["kind"],
+        "health": d["health_label"], "bad_total": d["bad_total"],
+        "temp": d["temp"], "poh": d["poh"], "cycles": d["cycles"],
+        "poh_human": fmt_hours(d["poh"]), "serial": d["serial"], "firmware": d["firmware"],
+        "is_nvme": d["is_nvme"], "spare": d["spare"], "used": d["used"],
+        "life_left": d["life_left"], "realloc": d["realloc"], "pending": d["pending"],
+        "uncorr": d["uncorr"], "crc": d["crc"],
+        "parts": [{"mount": p["mount"], "fs": p["fs"], "fstype": p["fstype"],
+                   "used_pct": p["used_pct"], "used_bytes": p["used_b"],
+                   "total_bytes": p["total_b"]} for p in d["parts"]],
+    } for d in disks],
+    "ram": {
+        "total_mb": ram_total_mb, "used_mb": ram_used_mb, "avail_mb": ram_avail_mb,
+        "cache_mb": ram_cache_mb, "used_pct": ram_pct, "swap_total_mb": swap_total_mb,
+        "swap_used_mb": swap_used_mb, "swap_pct": swap_pct,
+        "earlyoom": earlyoom_active, "sticks": ram_hw_short,
+    },
+    "cpu": {
+        "model": cpu_model, "physical_cores": physical_cores, "logical_cpus": logical_cpus,
+        "l3_cache": l3_cache, "usage_pct": cpu_usage, "user_pct": cpu_user_pct,
+        "sys_pct": cpu_sys_pct, "iowait_pct": cpu_iow_pct, "load": load_str,
+        "freq": freq_disp, "governor": cpu_gov, "temp_c": cpu_temp,
+        "max_temp_c": max_temp, "max_temp_src": max_temp_src, "throttle_count": pkg_throttle,
+    },
+    "error_summary": {
+        "total_events": total_err_events,
+        "by_category": [{"id": x["id"], "name": x["name"], "prev": x["prev"],
+                         "curr": x["curr"], "total": x["y"], "pct": x["pct"]} for x in err_items],
+    },
+    "issues": [{"severity": it["sev"], "category": it["cat"], "tag": it["tag"],
+                "title": it["title"], "evidence": it["evidence"], "impact": it["impact"],
+                "action": it["action"], "cmd": it["cmd"]} for it in issues],
+}
+with open(report_file.replace(".html", ".json"), "w", encoding="utf-8") as f:
+    json.dump(json_report, f, ensure_ascii=False, indent=2)
+
+# ===== Xuất TXT =====
+with open(report_file.replace(".html", ".txt"), "w", encoding="utf-8") as f:
+    f.write(copy_text)
 
 print(f"\n\033[1;32m✔ Đã tạo báo cáo HTML:\033[0m {report_file}")
 try:
@@ -1749,4 +1815,7 @@ except Exception:
     pass
 PYEOF
 
-echo -e "${GREEN}✔ Hoàn tất! Mở báo cáo: ${REPORT_FILE}${NC}"
+echo -e "${GREEN}✔ Hoàn tất!${NC}"
+echo -e "  • HTML: ${REPORT_FILE}"
+echo -e "  • JSON: ${REPORT_JSON}"
+echo -e "  • TXT : ${REPORT_TXT}"
