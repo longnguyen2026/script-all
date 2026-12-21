@@ -1809,8 +1809,30 @@ with open(report_file.replace(".html", ".txt"), "w", encoding="utf-8") as f:
 
 print(f"\n\033[1;32m✔ Đã tạo báo cáo HTML:\033[0m {report_file}")
 try:
-    import subprocess
-    subprocess.Popen(["xdg-open", report_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    import subprocess, time, shutil
+
+    opened_with = None
+    for opener in ("google-chrome", "chromium", "chromium-browser", "firefox", "xdg-open"):
+        if shutil.which(opener):
+            subprocess.Popen(
+                [opener, report_file],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            opened_with = opener
+            break
+
+    time.sleep(1.2)
+
+    if shutil.which("wmctrl"):
+        subprocess.run(["wmctrl", "-a", report_file], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["wmctrl", "-r", report_file, "-b", "add,above"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        subprocess.run(["wmctrl", "-r", report_file, "-b", "remove,above"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif shutil.which("xdotool"):
+        subprocess.run(["xdotool", "search", "--name", "SysDiag", "windowactivate", "--sync"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 except Exception:
     pass
 PYEOF
