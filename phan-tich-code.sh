@@ -16,18 +16,18 @@ if ! command -v cloc >/dev/null 2>&1; then
 fi
 
 TMP_DIR=""
+CLOC_FILE=$(mktemp)
 cleanup() {
     [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"
+    [ -f "$CLOC_FILE" ] && rm -f "$CLOC_FILE"
 }
 trap cleanup EXIT
 
 SCAN_DIR="$TARGET"
-IS_DEB=0
 ELF_LIST=""
 
 # Nếu là file .deb -> giải nén tạm và quét thêm binary ELF
 if [ -f "$TARGET" ] && [[ "$TARGET" == *.deb ]]; then
-    IS_DEB=1
     TMP_DIR=$(mktemp -d)
     echo -e "\033[1;36mĐang giải nén gói .deb:\033[0m $TARGET"
     dpkg-deb -x "$TARGET" "$TMP_DIR"
@@ -44,22 +44,26 @@ fi
 
 echo -e "\033[1;36mĐang phân tích:\033[0m $TARGET ..."
 
-CLOC_JSON=$(cloc --timeout=0 --quiet \
+cloc --timeout=0 --quiet \
     --exclude-dir=target,.git,build-deb,node_modules,dist,build,vendor \
     --exclude-lang="PO File,Markdown,YAML,TOML,XML,JSON,Text,SVG,Properties" \
-    --json "$SCAN_DIR" || true)
+    --json "$SCAN_DIR" > "$CLOC_FILE" || true
 
 # Xử lý dữ liệu + in Terminal + xuất báo cáo HTML 3D
 TARGET_NAME="$(realpath "$TARGET" 2>/dev/null || echo "$TARGET")" \
 REPORT_FILE="$REPORT_FILE" \
+CLOC_FILE="$CLOC_FILE" \
 ELF_LIST="$ELF_LIST" \
-python3 - <<'PYEOF' <<< "$CLOC_JSON"
-import json, os, sys, html
+python3 - <<'PYEOF'
+import json, os, html
 
-raw = sys.stdin.read().strip()
+cloc_file = os.environ["CLOC_FILE"]
 target_name = os.environ.get("TARGET_NAME", ".")
 report_file = os.environ.get("REPORT_FILE", "/tmp/codestat-report.html")
 elf_raw = os.environ.get("ELF_LIST", "").strip()
+
+with open(cloc_file, "r", encoding="utf-8", errors="ignore") as f:
+    raw = f.read().strip()
 
 items = []
 total_files = 0
@@ -93,7 +97,6 @@ if elf_raw:
             elf_rows.append((p, hint))
             print(f"  - {p}  =>  \033[1;36m{hint}\033[0m")
 
-# Bảng màu neon 3D
 palette = [
     "#ff6b35", "#9b5de5", "#00f5d4", "#fee440", "#f15bb5",
     "#00bbf9", "#38b000", "#ff006e", "#8338ec", "#fb5607"
@@ -270,7 +273,15 @@ with open(report_file, "w", encoding="utf-8") as f:
 print(f"\n\033[1;32mĐã xuất báo cáo 3D:\033[0m {report_file}")
 PYEOF
 
-# Tự động mở báo cáo 3D trên trình duyệt mặc định
-if command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$REPORT_FILE" >/dev/null 2>&1 &
+# Mở thành cửa sổ giao diện đồ họa riêng (ưu tiên chế độ App không thanh địa chỉ)
+if [ -f "$REPORT_FILE" ]; then
+    if command -v google-chrome >/dev/null 2>&1; then
+        google-chrome --app="file://$REPORT_FILE" >/dev/null 2>&1 &
+    elif command -v chromium >/dev/null 2>&1; then
+        chromium --app="file://$REPORT_FILE" >/dev/null 2>&1 &
+    elif command -v brave-browser >/dev/null 2>&1; then
+        brave-browser --app="file://$REPORT_FILE" >/dev/null 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$REPORT_FILE" >/dev/null 2>&1 &
+    fi
 fi
