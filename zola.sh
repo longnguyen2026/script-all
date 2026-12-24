@@ -62,14 +62,17 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
                 echo "Đang gỡ Zalo / Fzalo cũ..."
                 echo
 
-                # Đóng toàn bộ tiến trình Zalo / Fzalo / Zalux
-                pkill -TERM -f '[Zz]alo|[Ff]zalo|[Zz]alux' 2>/dev/null || true
-                
-                sleep 2
-                
-                # Buộc đóng những tiến trình còn sót
-                pkill -KILL -f '[Zz]alo|[Ff]zalo|[Zz]alux' 2>/dev/null || true
+                # Đóng toàn bộ tiến trình Zalo / Fzalo / Zalux theo đúng tên tiến trình
+                for proc in Zalo zalo Fzalo fzalo Zalux zalux Zalo.exe; do
+                    pkill -TERM -x "$proc" 2>/dev/null || true
+                done
 
+                sleep 2
+
+                # Buộc đóng những tiến trình còn sót
+                for proc in Zalo zalo Fzalo fzalo Zalux zalux Zalo.exe; do
+                    pkill -KILL -x "$proc" 2>/dev/null || true
+                done
 
                 # Gỡ đúng các package đã tìm thấy
                 if [ -n "$ZALO_PKGS" ]; then
