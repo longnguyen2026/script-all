@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 WORKER_URL="https://menu-pro.cloud07622.workers.dev/script"
-PASSWORD_HINT="@123456"
+PASSWORD="@123456"
 
 NC=$'\033[0m'
 BOLD=$'\033[1m'
@@ -84,16 +84,12 @@ while true; do
     esac
 done
 
-printf '\n  %sĐã chọn: %s%s%s\n\n' "$GREEN" "$SELECTED_SCRIPT" "$NC" "$NC"
+printf '\n  %sĐã chọn: %s%s%s\n\n' "$GREEN" "$SELECTED_SCRIPT" "$NC"
 printf '  %s%sTRUNG TÂM TRUY CẬP CÔNG CỤ HỖ TRỢ%s\n\n' "$BOLD" "$WHITE" "$NC"
-printf '  %sGợi ý mật khẩu:%s %s%s%s\n' "$DIM" "$NC" "$YELLOW" "$PASSWORD_HINT" "$NC"
-printf '  %sMật khẩu được xác thực Cloud.%s\n\n' "$DIM" "$NC"
-
-read -r -s -p "  ${BLUE}➜ Nhập mật khẩu truy cập (gợi ý phía trên): ${NC}" PASSWORD
-printf '\n\n'
+printf '  %sTự động nạp mật khẩu truy cập.%s\n\n' "$DIM" "$NC"
 
 if [[ -z "$PASSWORD" ]]; then
-    printf '  %s✖ Bạn chưa nhập mật khẩu.%s\n' "$RED" "$NC"
+    printf '  %s✖ Mật khẩu mặc định đang rỗng.%s\n' "$RED" "$NC"
     exit 1
 fi
 
