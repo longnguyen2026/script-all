@@ -5,7 +5,7 @@ set -e
 WORKER_URL="https://private-script-sentosa.cloud07622.workers.dev"
 
 echo "============================================================="
-echo "    CÀI ĐẶT ZALO PC VER 2.2.6 - Mật khẩu P...2026            "
+echo "   CÀI ĐẶT FZALO PC LINUX VER 26.12.10 - CÓ THEMES           "
 echo "============================================================="
 echo
 
@@ -160,7 +160,7 @@ unset FIRST_ZALO_PKG
 unset REMOVE_CHOICE
 unset INSTALL_CHOICE
 
-read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt (version 2.2.6): " PASSWORD
+read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt: " PASSWORD
 echo
 echo
 
