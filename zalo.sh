@@ -4,10 +4,12 @@ set -e
 
 WORKER_URL="https://private-script-sentosa.cloud07622.workers.dev"
 
+
 echo "============================================================="
-echo "   CÀI ĐẶT FZALO PC LINUX VER 26.12.10 - CÓ THEMES           "
+echo "    CÀI ĐẶT FZALO PC VER 26.12.10 - có themes                "
 echo "============================================================="
 echo
+
 
 # ============================================================
 # KIỂM TRA ZALO / FZALO ĐÃ CÀI TRƯỚC KHI CÀI BẢN MỚI
@@ -48,7 +50,7 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
     echo
     echo "Nếu muốn gỡ bản cũ, bạn cần chọn Thoát ứng dụng trên khay đồng hồ trước và chọn 1"
     echo
-    echo "  1. Gỡ bản cũ và tiếp tục hỏi cài bản mới"
+    echo "  1. Gỡ bản cũ và tiếp tục hỏi cài bản mới (nhớ thoát ứng dụng zalo trước) "
     echo "  2. Hủy lệnh"
     echo
 
@@ -68,6 +70,7 @@ if [ "$ZALO_INSTALLED" -eq 1 ]; then
                 
                 # Buộc đóng những tiến trình còn sót
                 pkill -KILL -f '[Zz]alo|[Ff]zalo|[Zz]alux' 2>/dev/null || true
+
 
                 # Gỡ đúng các package đã tìm thấy
                 if [ -n "$ZALO_PKGS" ]; then
@@ -160,7 +163,7 @@ unset FIRST_ZALO_PKG
 unset REMOVE_CHOICE
 unset INSTALL_CHOICE
 
-read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt: " PASSWORD
+read -rsp "Nhập mật khẩu cài đặt. Nhớ tắt bộ gõ tiếng việt (version mới nhất): " PASSWORD </dev/tty
 echo
 echo
 
