@@ -4,12 +4,10 @@ set -e
 
 WORKER_URL="https://private-script-sentosa.cloud07622.workers.dev"
 
-
 echo "============================================================="
-echo "    CÀI ĐẶT FZALO PC VER 26.12.10 - có themes                "
+echo "    Cài đặt Fzalo ver 26.12.10 - có bổ sung themes           "
 echo "============================================================="
 echo
-
 
 # ============================================================
 # KIỂM TRA ZALO / FZALO ĐÃ CÀI TRƯỚC KHI CÀI BẢN MỚI
