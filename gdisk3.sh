@@ -18,7 +18,9 @@ if [ "$EUID" -ne 0 ]; then
     sudo -v
 fi
 
-SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "$0")"
+SCRIPT_SRC="${BASH_SOURCE[0]:-${0:-}}"
+SCRIPT_PATH="$(readlink -f "$SCRIPT_SRC" 2>/dev/null || printf '%s\n' "$SCRIPT_SRC")"
+
 WORK_DIR=$(mktemp -d)
 REPORT_FILE="/tmp/sysdiag-3.0-report-${REAL_USER}.html"
 REPORT_JSON="/tmp/sysdiag-3.0-report-${REAL_USER}.json"
