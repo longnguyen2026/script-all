@@ -1,13 +1,80 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CFG="$HOME/.config/ibus-bamboo/ibus-bamboo.config.json"
+# Xác định đúng user và HOME khi chạy bằng sudo
+TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+if [[ -z "${TARGET_HOME:-}" ]]; then
+  TARGET_HOME="${HOME:-/home/$TARGET_USER}"
+fi
+
+CFG="$TARGET_HOME/.config/ibus-bamboo/ibus-bamboo.config.json"
 DEFAULT_MODE=6
 
-# Kiểm tra các công cụ cơ bản
 command -v python3 >/dev/null 2>&1 || { echo "Lỗi: Chưa cài python3."; exit 1; }
+command -v ibus >/dev/null 2>&1 || { echo "Lỗi: Chưa cài ibus."; exit 1; }
 
-# Hàm kiểm tra app có tồn tại (hỗ trợ cả bản cài thường, Flatpak và Snap)
+# Chạy lệnh ibus dưới quyền user desktop (tránh lỗi DBus khi chạy sudo)
+run_as_user() {
+  if [[ "$EUID" -eq 0 && -n "${SUDO_USER:-}" ]]; then
+    sudo -u "$SUDO_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$SUDO_USER")/bus" "$@"
+  else
+    "$@"
+  fi
+}
+
+# 1. Tự động phát hiện engine ibus-bamboo đang dùng & có trên máy
+CURRENT_ENGINE="$(run_as_user ibus engine 2>/dev/null | tr -d '[:space:]' || true)"
+AVAILABLE_BAMBOO="$(run_as_user ibus list-engine 2>/dev/null | awk '/[Bb]amboo/ {print $1}' | sort -u || true)"
+
+DETECTED_ENGINE=""
+if [[ "$CURRENT_ENGINE" =~ [Bb]amboo ]]; then
+  DETECTED_ENGINE="$CURRENT_ENGINE"
+elif [[ -n "$AVAILABLE_BAMBOO" ]]; then
+  # Ưu tiên giữ BambooUs nếu chỉ có mỗi bản layout US, ngược lại lấy Bamboo đầu tiên
+  if echo "$AVAILABLE_BAMBOO" | grep -qx "Bamboo"; then
+    DETECTED_ENGINE="Bamboo"
+  else
+    DETECTED_ENGINE="$(echo "$AVAILABLE_BAMBOO" | head -n1)"
+  fi
+fi
+
+# Nhãn hiển thị dễ đọc
+engine_label() {
+  case "$1" in
+    BambooUs|Bamboo::Us|bamboo-us) echo "ibus-bamboo (layout US) [$1]" ;;
+    Bamboo|bamboo) echo "ibus-bamboo [$1]" ;;
+    "") echo "Chưa phát hiện engine Bamboo" ;;
+    *) echo "ibus-bamboo [$1]" ;;
+  esac
+}
+
+echo "================================================================"
+echo "  KIỂM TRA ENGINE IBUS-BAMBOO (User: $TARGET_USER)"
+echo "================================================================"
+echo "  Engine đang bật hiện tại : ${CURRENT_ENGINE:-không rõ}"
+if [[ -n "$AVAILABLE_BAMBOO" ]]; then
+  echo "  Các bản Bamboo trên máy  : $(echo "$AVAILABLE_BAMBOO" | tr '\n' ' ')"
+else
+  echo "  Các bản Bamboo trên máy  : (không tìm thấy)"
+fi
+echo "  Sẽ áp dụng cho           : $(engine_label "$DETECTED_ENGINE")"
+
+# Nếu máy có cả 2 bản Bamboo và BambooUs thì cho phép chọn nhanh
+if [[ $(echo "$AVAILABLE_BAMBOO" | wc -l) -gt 1 ]]; then
+  echo ""
+  echo "Phát hiện nhiều bản ibus-bamboo trên máy:"
+  mapfile -t ENGINE_ARR <<< "$AVAILABLE_BAMBOO"
+  for i in "${!ENGINE_ARR[@]}"; do
+    printf "  %d) %s\n" "$((i+1))" "$(engine_label "${ENGINE_ARR[$i]}")"
+  done
+  read -r -p "Chọn bản muốn đặt mặc định [Enter = giữ $(engine_label "$DETECTED_ENGINE")]: " ENG_PICK
+  if [[ "$ENG_PICK" =~ ^[0-9]+$ ]] && (( ENG_PICK >= 1 && ENG_PICK <= ${#ENGINE_ARR[@]} )); then
+    DETECTED_ENGINE="${ENGINE_ARR[$((ENG_PICK-1))]}"
+  fi
+fi
+
+# 2. Quét danh sách 7 ứng dụng
 has_bin_or_pkg() {
   local bins="$1"
   local flatpak_id="$2"
@@ -24,8 +91,6 @@ has_bin_or_pkg() {
   return 1
 }
 
-# Khai báo danh sách ứng dụng và các WM_CLASS phổ biến trong ibus-bamboo
-# Định dạng: Tên hiển thị | các lệnh binary | flatpak_id | các WM_CLASS (ngăn cách bởi dấu phẩy)
 APPS=(
   "LibreOffice|libreoffice soffice|org.libreoffice.LibreOffice|libreoffice:Libreoffice,libreoffice-writer:Libreoffice,libreoffice-calc:Libreoffice,libreoffice-impress:Libreoffice,soffice:Soffice"
   "WPS Office|wps et wpp|com.wps.Office|wps:wps,et:et,wpp:wpp,wpsoffice:wpsoffice"
@@ -36,7 +101,6 @@ APPS=(
   "Microsoft Edge|microsoft-edge microsoft-edge-stable|com.microsoft.Edge|microsoft-edge:Microsoft-edge"
 )
 
-# Đọc InputModeMapping hiện tại từ config JSON
 read_current_mode() {
   local wm_first="$1"
   python3 - "$CFG" "$wm_first" <<'PY'
@@ -55,6 +119,7 @@ except Exception:
 PY
 }
 
+echo ""
 echo "================================================================"
 echo "  CẤU HÌNH MẶC ĐỊNH IBUS-BAMBOO (MỤC $DEFAULT_MODE)"
 echo "================================================================"
@@ -97,7 +162,6 @@ if ! [[ "$TARGET_MODE" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-# Xác định danh sách chỉ số cần áp dụng
 SELECTED=()
 if [[ "$CHOICE" == "a" || "$CHOICE" == "A" ]]; then
   if [[ ${#INSTALLED_INDICES[@]} -eq 0 ]]; then
@@ -124,7 +188,7 @@ if [[ ${#SELECTED[@]} -eq 0 ]]; then
   exit 0
 fi
 
-# Sao lưu file cấu hình cũ nếu tồn tại
+# 3. Sao lưu & cập nhật file cấu hình JSON đúng quyền user
 mkdir -p "$(dirname "$CFG")"
 if [[ -f "$CFG" ]]; then
   BAK="$CFG.bak.$(date +%Y%m%d%H%M%S)"
@@ -132,7 +196,6 @@ if [[ -f "$CFG" ]]; then
   echo "Đã sao lưu cấu hình cũ tại: $BAK"
 fi
 
-# Gom các WM_CLASS cần cập nhật
 CLASSES_TO_SET=""
 APPLIED_NAMES=""
 for idx in "${SELECTED[@]}"; do
@@ -145,7 +208,6 @@ for idx in "${SELECTED[@]}"; do
   fi
 done
 
-# Ghi vào ibus-bamboo.config.json
 python3 - "$CFG" "$TARGET_MODE" "$CLASSES_TO_SET" <<'PY'
 import json, sys, os
 
@@ -175,11 +237,19 @@ with open(cfg_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 
-# Khởi động lại IBus
-if command -v ibus >/dev/null 2>&1; then
-  ibus restart
+if [[ "$EUID" -eq 0 && -n "${SUDO_USER:-}" ]]; then
+  chown -R "$TARGET_USER:$TARGET_USER" "$(dirname "$CFG")"
+fi
+
+# 4. Khởi động lại IBus và kích hoạt lại đúng engine Bamboo đã phát hiện
+run_as_user ibus restart || true
+sleep 1
+if [[ -n "$DETECTED_ENGINE" ]]; then
+  run_as_user ibus engine "$DETECTED_ENGINE" || true
 fi
 
 echo "----------------------------------------------------------------"
-echo "Hoàn tất! Đã gán mode $TARGET_MODE cho: ${APPLIED_NAMES%, }"
-echo "File cấu hình: $CFG"
+echo "Hoàn tất!"
+echo "  - Engine đã giữ/đặt : $(engine_label "$DETECTED_ENGINE")"
+echo "  - Đã gán mode $TARGET_MODE cho : ${APPLIED_NAMES%, }"
+echo "  - File cấu hình     : $CFG"
