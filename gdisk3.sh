@@ -297,6 +297,7 @@ for b in lsblk_data.get("blockdevices", []):
     h_txt = read_txt(wd / "smart" / f"{name}.health")
     a_txt = read_txt(wd / "smart" / f"{name}.attr")
     st_txt = read_txt(wd / "smart" / f"{name}.selftest")
+    smartctl_missing = "smartctl chưa được cài đặt" in i_txt
 
     def grab_info(pat):
         m = re.search(pat, i_txt, re.I)
@@ -313,10 +314,10 @@ for b in lsblk_data.get("blockdevices", []):
     elif "no self-tests" in st_txt.lower(): selftest_str = "Chưa chạy self-test"
 
     m_h = re.search(r"(?:overall-health[^:]*|SMART Health Status)\s*:\s*([^\r\n]+)", h_txt, re.I)
-    health_raw = m_h.group(1).strip() if m_h else "Không đọc được"
+    health_raw = m_h.group(1).strip() if m_h else ("Thiếu smartctl" if smartctl_missing else "Không đọc được")
     hu = health_raw.upper()
     if "PASSED" in hu or hu == "OK": health_status, health_label = "ok", health_raw
-    elif health_raw == "Không đọc được": health_status, health_label = "unknown", "Không đọc được"
+    elif health_raw in ("Không đọc được", "Thiếu smartctl"): health_status, health_label = "unknown", health_raw
     else: health_status, health_label = "fail", health_raw
 
     d_info = {
@@ -324,7 +325,8 @@ for b in lsblk_data.get("blockdevices", []):
         "is_nvme": is_nvme, "is_hdd": rota and not is_nvme,
         "serial": serial or "N/A", "firmware": fw or "N/A",
         "iface": iface or ("PCIe NVMe" if is_nvme else (tran or "N/A")),
-        "health_label": health_label, "health_status": health_status, "selftest": selftest_str,
+        "health_label": health_label, "health_status": health_status, "smartctl_missing": smartctl_missing,
+        "selftest": selftest_str,
         "bad_total": 0, "realloc": 0, "pending": 0, "uncorr": 0, "reported_uncorr": 0, "crc": 0,
         "spare": None, "spare_thresh": 10, "used": None, "life_left": None,
         "err_log": 0, "unsafe_shutdowns": 0, "temp": None, "poh": None, "cycles": None,
@@ -659,12 +661,20 @@ for d in disks:
     elif d["health_status"] == "unknown":
         if st == "ok": st = "warn"
         score -= 5; d["disk_score"] = 78
-        add_issue("disk", "info", "Ổ cứng / SMART",
-                  f"Không đọc được S.M.A.R.T trên {dev} ({model})",
-                  "Có thể do hộp chuyển USB/RAID controller chưa hỗ trợ truyền lệnh SMART.",
-                  "Chưa đủ dữ liệu đánh giá bad sector vật lý của ổ này.",
-                  f"Nếu là ổ gắn qua box USB, thử đọc lại với cờ -d sat hoặc -d sntjmicron/usbjmicron.",
-                  f"sudo smartctl -d sat -H -A {dev}")
+        if d["smartctl_missing"]:
+            add_issue("disk", "info", "Ổ cứng / SMART",
+                      f"Chưa cài smartmontools để đọc S.M.A.R.T trên {dev} ({model})",
+                      "Không tìm thấy lệnh smartctl trên hệ thống.",
+                      "Chưa đủ dữ liệu đánh giá bad sector, nhiệt độ và tuổi thọ ổ này.",
+                      "Cài đặt gói smartmontools rồi chạy lại script.",
+                      "sudo apt update && sudo apt install -y smartmontools")
+        else:
+            add_issue("disk", "info", "Ổ cứng / SMART",
+                      f"Không đọc được S.M.A.R.T trên {dev} ({model})",
+                      "Có thể do hộp chuyển USB/RAID controller chưa hỗ trợ truyền lệnh SMART.",
+                      "Chưa đủ dữ liệu đánh giá bad sector vật lý của ổ này.",
+                      f"Nếu là ổ gắn qua box USB, thử đọc lại với cờ -d sat hoặc -d sntjmicron/usbjmicron.",
+                      f"sudo smartctl -d sat -H -A {dev}")
     if d["is_nvme"]:
         if d["bad_total"] > 0:
             st = "crit"; has_crit_disk = True; score -= min(40, 22 + d["bad_total"])
