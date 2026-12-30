@@ -22,6 +22,13 @@ if [[ ! -t 0 || ! -t 1 ]]; then
     exit 1
 fi
 
+CURRENT_USER="$(id -un)"
+if [[ "$CURRENT_USER" == "nhanvien" ]]; then
+    printf '\n  %s%s✖ Bạn cần chuyển sang "su it" trước khi chạy Script này%s\n\n' "$BOLD" "$RED" "$NC"
+    read -r -p "  ${YELLOW}Nhấn Enter để thoát...${NC}" || true
+    exit 1
+fi
+
 for cmd in curl python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "Lỗi: Thiếu chương trình $cmd."
