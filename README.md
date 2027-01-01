@@ -42,19 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/clea
 bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/zola.sh)
 ````
 
-## Share và Unshare máy in đang kết nối cổng USB
+## Script này xử lý triệt để lỗi nhảy mSBC/câm mic trên cả Kubuntu & Mint. Riêng lỗi crash plasmashell khi bấm dấu ... trên khay loa là lỗi riêng của KDE Plasma 6 trên Kubuntu — Linux Mint dùng Cinnamon nên không bị lỗi crash này, còn trên Kubuntu khi đã chạy script trên thì bạn cũng không cần bấm dấu ... để đổi tay nữa.)
 ````bash
-bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/share-printer.sh)
-````
-````bash
-bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/unshare-printer.sh)
-````
-
-## Chỉnh độ phân giải màn hình
-````bash
-bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/vga.sh)
-````
-
-````bash
-bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/vga.sh) --remove
+bash <(curl -fsSL https://raw.githubusercontent.com/longnguyen2026/script-all/main/fix-bt-mic-cvsd.sh)
 ````
